@@ -1,0 +1,385 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_sqlcipher/sqflite.dart';
+
+import '../db/app_database.dart';
+import 'biometric_key.dart';
+import 'crypto.dart';
+import 'legacy_media_migration.dart';
+import 'media_store.dart';
+import 'pin_lock.dart';
+import 'slot_store.dart';
+import 'vault_session.dart';
+
+/// Raised for user-facing vault failures (wrong password, no free slot, …).
+/// The message is intentionally vague on login failure so it never reveals
+/// whether any space exists.
+class VaultException implements Exception {
+  VaultException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// Orchestrates registration, login, and the throwaway guest space on top of
+/// [SlotStore] (persistence), [VaultCrypto] (key hierarchy), and
+/// [BiometricKey] (the fingerprint-bound secret).
+class VaultManager {
+  VaultManager(this.session);
+
+  final VaultSession session;
+
+  final FlutterSecureStorage _secure = const FlutterSecureStorage();
+  SlotStore? _slots;
+
+  // Keys held in the platform keystore-backed secure storage.
+  static const String _kPepper = 'vault.pepper';
+  // Occupancy is stored OUTSIDE vault.slots (which stays uniformly random) so
+  // the on-disk slot file never reveals how many spaces exist.
+  static const String _kOccupied = 'vault.occupied';
+
+  static const String _legacyDbName = 'all_in_one.db';
+
+  Future<SlotStore> _slotStore() async => _slots ??= await SlotStore.open();
+
+  /// Whether the device can produce the biometric secret. The auth gate uses
+  /// this to warn the user before Register/Login.
+  Future<bool> biometricAvailable() => BiometricKey.instance.isAvailable();
+
+  // ---- Registration -------------------------------------------------------
+
+  /// Create a brand-new encrypted space protected by [password] + fingerprint.
+  /// On the very first real space created, any legacy plaintext DB is migrated
+  /// in and then securely deleted.
+  Future<void> register(String password) async {
+    if (password.isEmpty) {
+      throw VaultException('Password cannot be empty');
+    }
+    final bioSecret = await BiometricKey.instance.getBioSecret();
+    final pepper = await _pepper();
+
+    final salt = VaultCrypto.randomBytes(VaultCrypto.saltLength);
+    final pwKey = await VaultCrypto.argon2id(password, salt, pepper);
+    final kek = await VaultCrypto.hkdf(pwKey, bioSecret);
+    final masterKey = VaultCrypto.randomKey();
+    final wrapped = await VaultCrypto.aesGcmWrap(masterKey, kek);
+
+    final slots = await _slotStore();
+    final occupied = await _occupied();
+    final idx = slots.pickWritableSlot(occupied);
+    if (idx == null) {
+      _zeroAll([bioSecret, pwKey, kek]);
+      throw VaultException('No space available');
+    }
+
+    await slots.writeSlot(idx, SlotStore.packSlot(salt, wrapped));
+    await _setOccupied({...occupied, idx});
+
+    final dbKey = VaultCrypto.dbKeyFromMasterKey(masterKey);
+    final path = await _spaceDbPath(idx);
+
+    // Migrate the pre-vault plaintext DB into the first real space that is
+    // created into a not-yet-existing file. Never migrate into guest.
+    if (!await File(path).exists()) {
+      await _migrateLegacyInto(path, dbKey);
+    }
+
+    await AppDatabase.instance.openSpace(path, key: dbKey);
+    await _openMedia(masterKey, await _spaceMediaDir(idx));
+    await _afterUnlock(masterKey, isGuest: false);
+    // Intermediate secrets are no longer needed once the space is open.
+    _zeroAll([bioSecret, pwKey, kek]);
+    session.onUnlocked(slotIndex: idx, isGuest: false, masterKey: masterKey);
+  }
+
+  // ---- Login --------------------------------------------------------------
+
+  /// Try [password] + fingerprint against every slot. The single slot whose
+  /// GCM tag verifies yields its master key and opens its space. If none
+  /// verify, throws a vague [VaultException] — revealing nothing about how many
+  /// (if any) spaces exist. Every slot is tried regardless of real occupancy,
+  /// so work (and timing) is constant.
+  Future<void> login(String password) async {
+    if (password.isEmpty) {
+      throw VaultException('Incorrect password');
+    }
+    final bioSecret = await BiometricKey.instance.getBioSecret();
+    final pepper = await _pepper();
+    final slots = await _slotStore();
+
+    for (var i = 0; i < SlotStore.slotCount; i++) {
+      final raw = await slots.readSlot(i);
+      final salt = SlotStore.saltOf(raw);
+      final wrapped = SlotStore.wrappedOf(raw);
+
+      final pwKey = await VaultCrypto.argon2id(password, salt, pepper);
+      final kek = await VaultCrypto.hkdf(pwKey, bioSecret);
+      final masterKey = await VaultCrypto.aesGcmUnwrap(wrapped, kek);
+      VaultCrypto.zero(pwKey);
+      VaultCrypto.zero(kek);
+      if (masterKey == null) continue;
+
+      final dbKey = VaultCrypto.dbKeyFromMasterKey(masterKey);
+      final path = await _spaceDbPath(i);
+      await AppDatabase.instance.openSpace(path, key: dbKey);
+      await _openMedia(masterKey, await _spaceMediaDir(i));
+      await _afterUnlock(masterKey, isGuest: false);
+      VaultCrypto.zero(bioSecret);
+      session.onUnlocked(slotIndex: i, isGuest: false, masterKey: masterKey);
+      return;
+    }
+
+    VaultCrypto.zero(bioSecret);
+    throw VaultException('Incorrect password');
+  }
+
+  // ---- Space management ---------------------------------------------------
+
+  /// Re-wrap the open space's master key under a new password, leaving the
+  /// master key (and therefore the SQLCipher DB + media keys) unchanged, so no
+  /// data is re-encrypted. Requires the current password (verified against the
+  /// existing slot) and the fingerprint, exactly like login. Not available for
+  /// the guest space.
+  Future<void> changePassword(String currentPassword, String newPassword) async {
+    final idx = session.slotIndex;
+    final master = session.masterKey;
+    if (session.isGuest || idx == null || master == null) {
+      throw VaultException('This space has no password to change');
+    }
+    if (newPassword.isEmpty) {
+      throw VaultException('New password cannot be empty');
+    }
+
+    final bioSecret = await BiometricKey.instance.getBioSecret();
+    final pepper = await _pepper();
+    final slots = await _slotStore();
+
+    // Verify the current password by unwrapping the existing slot.
+    final raw = await slots.readSlot(idx);
+    final oldPwKey =
+        await VaultCrypto.argon2id(currentPassword, SlotStore.saltOf(raw), pepper);
+    final oldKek = await VaultCrypto.hkdf(oldPwKey, bioSecret);
+    final check = await VaultCrypto.aesGcmUnwrap(SlotStore.wrappedOf(raw), oldKek);
+    VaultCrypto.zero(oldPwKey);
+    VaultCrypto.zero(oldKek);
+    if (check == null) {
+      VaultCrypto.zero(bioSecret);
+      throw VaultException('Incorrect current password');
+    }
+    VaultCrypto.zero(check);
+
+    // Re-wrap the same master key under the new password + fresh salt.
+    final newSalt = VaultCrypto.randomBytes(VaultCrypto.saltLength);
+    final newPwKey = await VaultCrypto.argon2id(newPassword, newSalt, pepper);
+    final newKek = await VaultCrypto.hkdf(newPwKey, bioSecret);
+    final newWrapped = await VaultCrypto.aesGcmWrap(master, newKek);
+    await slots.writeSlot(idx, SlotStore.packSlot(newSalt, newWrapped));
+    _zeroAll([newPwKey, newKek, bioSecret]);
+  }
+
+  /// Permanently delete the open real space: securely wipe its DB file + media
+  /// directory, overwrite its slot with fresh random bytes (so the on-disk slot
+  /// file keeps revealing nothing about how many spaces exist), drop it from the
+  /// occupancy set, and lock the session back to the auth gate. Not available
+  /// for the guest space.
+  Future<void> deleteCurrentSpace() async {
+    final idx = session.slotIndex;
+    if (session.isGuest || idx == null) {
+      throw VaultException('This space cannot be deleted');
+    }
+    final dbPath = await _spaceDbPath(idx);
+    final mediaDir = await _spaceMediaDir(idx);
+
+    // Close everything before touching the files on disk.
+    await AppDatabase.instance.close();
+    MediaStore.instance.close();
+
+    for (final suffix in const ['', '-journal', '-wal', '-shm']) {
+      await _secureDelete(File('$dbPath$suffix'));
+    }
+    await MediaStore.deleteDir(mediaDir);
+
+    final slots = await _slotStore();
+    await slots.writeSlot(idx, VaultCrypto.randomBytes(SlotStore.slotBytes));
+    final occupied = await _occupied();
+    await _setOccupied(occupied..remove(idx));
+
+    // Resets session state (already-closed DB/media are no-ops) and returns the
+    // UI to the auth gate.
+    await session.lock();
+  }
+
+  // ---- Guest --------------------------------------------------------------
+
+  /// Open a one-time throwaway guest space with an ephemeral, never-persisted
+  /// key. The DB file is deleted when the session locks. Legacy data is *not*
+  /// touched, so a legacy user who only ever taps Skip keeps their old data.
+  Future<void> skipGuest() async {
+    final ephemeralMaster = VaultCrypto.randomKey();
+    final dbKey = VaultCrypto.dbKeyFromMasterKey(ephemeralMaster);
+    final dir = await getApplicationSupportDirectory();
+    final rand = _hex(VaultCrypto.randomBytes(8));
+    final path = p.join(dir.path, 'guest_$rand.db');
+    final mediaDir = p.join(dir.path, 'media_guest_$rand');
+
+    await AppDatabase.instance.openSpace(path, key: dbKey);
+    await _openMedia(ephemeralMaster, mediaDir);
+    await _afterUnlock(ephemeralMaster, isGuest: true);
+    session.onUnlocked(
+      isGuest: true,
+      guestDbPath: path,
+      guestMediaDir: mediaDir,
+      masterKey: ephemeralMaster,
+    );
+  }
+
+  /// Derive the space's media-encryption key from its master key and open the
+  /// [MediaStore] on [mediaDir]. Keeps the key hierarchy for loose media (photos,
+  /// attached files) rooted in the same master key that unlocks the DB.
+  Future<void> _openMedia(Uint8List masterKey, String mediaDir) async {
+    final mediaKey =
+        await VaultCrypto.deriveSubkey(masterKey, MediaStore.mediaKeyInfo);
+    await MediaStore.instance.open(mediaKey: mediaKey, dir: mediaDir);
+  }
+
+  /// Post-unlock wiring shared by register/login/guest: open the PIN lock with a
+  /// verifier secret derived from the master key, then (real spaces only) run
+  /// the one-time plaintext-PIN and legacy-media migrations. Called once the DB
+  /// and media store are open and before the session is published to the UI.
+  Future<void> _afterUnlock(Uint8List masterKey, {required bool isGuest}) async {
+    final pinPepper = await VaultCrypto.deriveSubkey(masterKey, PinLock.pinKeyInfo);
+    PinLock.instance.open(pinPepper);
+    if (isGuest) return;
+    await _migrateLegacyPin();
+    await LegacyMediaMigration.run();
+  }
+
+  /// One-time import of the pre-hardening app PIN — previously kept in plaintext
+  /// in global shared_preferences and compared with `==` — into this space's
+  /// encrypted, rate-limited [PinLock], then delete the plaintext copy so the
+  /// weak link is gone for good. If this space already has a PIN the plaintext
+  /// copy is just dropped. The PIN is now per-space, so the first real space
+  /// unlocked after upgrading inherits the old PIN; others re-set it if wanted.
+  Future<void> _migrateLegacyPin() async {
+    final prefs = await SharedPreferences.getInstance();
+    const legacyKey = 'settings.pin';
+    final legacy = prefs.getString(legacyKey);
+    if (legacy == null || legacy.isEmpty) return;
+    if (!await PinLock.instance.isSet()) {
+      await PinLock.instance.setPin(legacy);
+    }
+    await prefs.remove(legacyKey);
+  }
+
+  void _zeroAll(List<Uint8List> buffers) {
+    for (final b in buffers) {
+      VaultCrypto.zero(b);
+    }
+  }
+
+  // ---- Legacy migration ---------------------------------------------------
+
+  /// Copy the old plaintext `all_in_one.db` into the encrypted space at
+  /// [spaceDbPath] (opened with [dbKey]) via SQLCipher's `sqlcipher_export`,
+  /// then securely delete the plaintext file. No-op if there is no legacy DB.
+  Future<void> _migrateLegacyInto(String spaceDbPath, String dbKey) async {
+    final legacyPath = await _legacyDbPath();
+    final legacyFile = File(legacyPath);
+    if (!await legacyFile.exists()) return;
+
+    // Open the plaintext DB (no password) and attach the new encrypted file,
+    // which is created encrypted with dbKey. sqlcipher_export clones schema+data.
+    final db = await openDatabase(legacyPath);
+    try {
+      await db.rawQuery(
+        "ATTACH DATABASE ? AS enc KEY ?",
+        [spaceDbPath, dbKey],
+      );
+      await db.rawQuery("SELECT sqlcipher_export('enc')");
+      await db.execute("DETACH DATABASE enc");
+    } finally {
+      await db.close();
+    }
+
+    await _secureDelete(legacyFile);
+  }
+
+  Future<String> _legacyDbPath() async {
+    // The pre-vault app stored the DB in the documents dir.
+    final dir = await getApplicationDocumentsDirectory();
+    return p.join(dir.path, _legacyDbName);
+  }
+
+  /// Overwrite the file with random bytes before unlinking, to make casual
+  /// recovery of the plaintext DB harder.
+  Future<void> _secureDelete(File f) async {
+    try {
+      final len = await f.length();
+      if (len > 0) {
+        await f.writeAsBytes(VaultCrypto.randomBytes(len), flush: true);
+      }
+    } catch (_) {
+      // fall through to delete
+    }
+    try {
+      await f.delete();
+    } catch (_) {}
+  }
+
+  // ---- Secure-storage backed state ---------------------------------------
+
+  Future<Uint8List> _pepper() async {
+    final existing = await _secure.read(key: _kPepper);
+    if (existing != null && existing.isNotEmpty) {
+      return _unhex(existing);
+    }
+    final pepper = VaultCrypto.randomBytes(32);
+    await _secure.write(key: _kPepper, value: _hex(pepper));
+    return pepper;
+  }
+
+  Future<Set<int>> _occupied() async {
+    final s = await _secure.read(key: _kOccupied);
+    if (s == null || s.isEmpty) return <int>{};
+    return s
+        .split(',')
+        .where((e) => e.isNotEmpty)
+        .map(int.parse)
+        .toSet();
+  }
+
+  Future<void> _setOccupied(Set<int> occupied) async {
+    await _secure.write(key: _kOccupied, value: occupied.join(','));
+  }
+
+  Future<String> _spaceDbPath(int slotIndex) async {
+    final dir = await getApplicationSupportDirectory();
+    return p.join(dir.path, 'space_$slotIndex.db');
+  }
+
+  Future<String> _spaceMediaDir(int slotIndex) async {
+    final dir = await getApplicationSupportDirectory();
+    return p.join(dir.path, 'media_space_$slotIndex');
+  }
+
+  static String _hex(List<int> bytes) {
+    final sb = StringBuffer();
+    for (final b in bytes) {
+      sb.write(b.toRadixString(16).padLeft(2, '0'));
+    }
+    return sb.toString();
+  }
+
+  static Uint8List _unhex(String hex) {
+    final out = Uint8List(hex.length ~/ 2);
+    for (var i = 0; i < out.length; i++) {
+      out[i] = int.parse(hex.substring(i * 2, i * 2 + 2), radix: 16);
+    }
+    return out;
+  }
+}

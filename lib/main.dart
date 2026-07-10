@@ -1,0 +1,149 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/material.dart';
+import 'package:flutter_displaymode/flutter_displaymode.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'core/notifications/notification_service.dart';
+import 'core/settings/settings_provider.dart';
+import 'core/theme/app_theme.dart';
+import 'core/vault/lock_settings.dart';
+import 'core/vault/picker_guard.dart';
+import 'core/vault/vault_manager.dart';
+import 'core/vault/vault_session.dart';
+import 'features/auth/auth_gate.dart';
+import 'features/home/home_order_provider.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await _applyHighRefreshRate();
+  final prefs = await SharedPreferences.getInstance();
+  unawaited(NotificationService.instance.init());
+  runApp(AllInOneApp(prefs: prefs));
+}
+
+/// Forces the display to its highest available refresh rate (e.g. 120 Hz) on
+/// Android. No-op on other platforms and on devices that only support 60 Hz.
+Future<void> _applyHighRefreshRate() async {
+  if (kIsWeb || !Platform.isAndroid) return;
+  try {
+    await FlutterDisplayMode.setHighRefreshRate();
+  } catch (_) {
+    // Display mode control is unsupported on some devices; ignore silently.
+  }
+}
+
+class AllInOneApp extends StatefulWidget {
+  final SharedPreferences prefs;
+  const AllInOneApp({super.key, required this.prefs});
+
+  @override
+  State<AllInOneApp> createState() => _AllInOneAppState();
+}
+
+class _AllInOneAppState extends State<AllInOneApp>
+    with WidgetsBindingObserver {
+  // Owned here (not in a provider `create`) so the lifecycle observer can lock
+  // the session when the app is backgrounded.
+  late final VaultSession _session;
+
+  // Foreground idle auto-lock. Lock-on-background already covers a backgrounded
+  // app; this covers an unlocked app left untouched in the foreground. The
+  // per-space timeout is loaded on unlock; 0 disables the idle timer.
+  Timer? _idleTimer;
+  DateTime _lastInteraction = DateTime.now();
+  int _idleMinutes = 0;
+
+  static const Duration _idleCheckInterval = Duration(seconds: 15);
+
+  @override
+  void initState() {
+    super.initState();
+    _session = VaultSession();
+    _session.addListener(_onSessionChanged);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    _idleTimer?.cancel();
+    _session.removeListener(_onSessionChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Start the idle watchdog when a space unlocks, stop it when it locks.
+  void _onSessionChanged() {
+    if (_session.isUnlocked) {
+      _startIdleWatch();
+    } else {
+      _idleTimer?.cancel();
+      _idleTimer = null;
+    }
+  }
+
+  Future<void> _startIdleWatch() async {
+    _lastInteraction = DateTime.now();
+    _idleMinutes = await LockSettings.idleMinutes();
+    if (!mounted || !_session.isUnlocked) return;
+    _idleTimer?.cancel();
+    if (_idleMinutes <= 0) return; // "Only when backgrounded"
+    _idleTimer = Timer.periodic(_idleCheckInterval, (_) {
+      if (!_session.isUnlocked) return;
+      final idleFor = DateTime.now().difference(_lastInteraction);
+      if (idleFor >= Duration(minutes: _idleMinutes)) {
+        _idleTimer?.cancel();
+        _idleTimer = null;
+        _session.lock();
+      }
+    });
+  }
+
+  void _recordInteraction([_]) => _lastInteraction = DateTime.now();
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Lock-on-background: when the app leaves the foreground, tear down the
+    // unlocked space (closes the DB, zeroes keys, wipes a guest space). The
+    // user must re-authenticate on return. Guarded on isUnlocked so this never
+    // interferes with the auth/biometric flow before a space is open.
+    if (state == AppLifecycleState.paused &&
+        _session.isUnlocked &&
+        !PickerGuard.isActive) {
+      _session.lock();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => SettingsProvider(widget.prefs)),
+        ChangeNotifierProvider<VaultSession>.value(value: _session),
+        ChangeNotifierProvider(create: (_) => HomeOrderProvider(_session)),
+        Provider(create: (_) => VaultManager(_session)),
+      ],
+      child: Consumer<SettingsProvider>(
+        builder: (context, settings, _) => MaterialApp(
+          title: 'All In One',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light(),
+          darkTheme: AppTheme.dark(),
+          themeMode: settings.themeMode,
+          // Any pointer activity resets the idle countdown. Listener observes
+          // without absorbing events, so it never interferes with the UI.
+          builder: (context, child) => Listener(
+            onPointerDown: _recordInteraction,
+            onPointerMove: _recordInteraction,
+            onPointerSignal: _recordInteraction,
+            child: child,
+          ),
+          home: const AuthGate(),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,15 @@
+# mobile_scanner uses Google ML Kit barcode scanning. ML Kit discovers its
+# components (BarcodeRegistrar, VisionCommonRegistrar, ...) by string class
+# name via the MlKitComponentDiscoveryService entries in the merged manifest.
+# R8 has no static reference to those classes, so without these keeps it
+# renames/strips them and the scanner fails to initialize at runtime with
+# "Camera unavailable (genericError)" in release builds only.
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_barcode.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_common.** { *; }
+-keep class com.google.android.gms.internal.mlkit_common.** { *; }
+-keep class com.google.android.gms.vision.** { *; }
+-dontwarn com.google.mlkit.**
+
+# The mobile_scanner plugin itself.
+-keep class dev.steenbakker.mobile_scanner.** { *; }
