@@ -106,6 +106,7 @@ class _StudyScreenState extends State<StudyScreen> {
     _subjects = await _subjectDao.all(orderBy: 'name');
     _slots = await _slotDao.all(orderBy: 'startMinutes');
     _revisions = await _revisionDao.all(orderBy: 'date DESC');
+    if (!mounted) return;
     setState(() => _loading = false);
   }
 

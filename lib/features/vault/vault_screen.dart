@@ -316,6 +316,7 @@ class _VaultScreenState extends State<VaultScreen> {
     if (item.isFolder) {
       await _deleteFolderRecursive(item.id);
     } else {
+      if (item.ref != null) await MediaStore.instance.deleteBlob(item.ref!);
       await _dao.delete(item.id);
     }
     _load();
@@ -327,6 +328,7 @@ class _VaultScreenState extends State<VaultScreen> {
       if (child.isFolder) {
         await _deleteFolderRecursive(child.id);
       } else {
+        if (child.ref != null) await MediaStore.instance.deleteBlob(child.ref!);
         await _dao.delete(child.id);
       }
     }
@@ -348,7 +350,9 @@ class _VaultScreenState extends State<VaultScreen> {
             const SnackBar(content: Text('Could not open this file')));
         return;
       }
-      await Share.shareXFiles([XFile(file.path)]);
+      // Guarded: the share sheet pauses the app like a picker, which would
+      // otherwise lock the session and wipe this decrypted handoff file mid-share.
+      await PickerGuard.run(() => Share.shareXFiles([XFile(file.path)]));
     } catch (_) {
       messenger.showSnackBar(
           const SnackBar(content: Text('Could not open this file')));

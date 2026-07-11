@@ -5,6 +5,7 @@ import '../../core/db/dao.dart';
 import '../../core/settings/settings_provider.dart';
 import '../../core/utils/format.dart';
 import '../../core/utils/ids.dart';
+import '../../core/vault/media_store.dart';
 import '../../core/widgets/empty_state.dart';
 import '../../core/widgets/encrypted_image.dart';
 import '../../core/widgets/photo_field.dart';
@@ -71,6 +72,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
   Future<void> _load() async {
     _items = await _dao.all(orderBy: 'createdAt DESC');
+    if (!mounted) return;
     setState(() => _loading = false);
   }
 
@@ -191,6 +193,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
     var warranty = item.warrantyExpiry != null
         ? DateTime.fromMillisecondsSinceEpoch(item.warrantyExpiry!)
         : null;
+    final originalPhoto = item.photo;
     var photo = item.photo;
     await showModalBottomSheet(
       context: context,
@@ -272,6 +275,11 @@ class _InventoryScreenState extends State<InventoryScreen> {
                           ..note = note.text.trim()
                           ..photo = photo;
                         await _dao.upsert(item);
+                        // A replaced/removed photo leaves its old blob orphaned;
+                        // delete it so media doesn't accumulate on disk.
+                        if (originalPhoto != null && originalPhoto != photo) {
+                          await MediaStore.instance.deleteBlob(originalPhoto);
+                        }
                         if (context.mounted) Navigator.pop(context);
                         _load();
                       },
@@ -284,6 +292,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
                       icon: const Icon(Icons.delete_outline),
                       onPressed: () async {
                         await _dao.delete(item.id);
+                        if (originalPhoto != null) {
+                          await MediaStore.instance.deleteBlob(originalPhoto);
+                        }
                         if (context.mounted) Navigator.pop(context);
                         _load();
                       },

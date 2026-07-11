@@ -13,7 +13,7 @@ class Fmt {
   static String monthKey(DateTime d) => _monthKey.format(d);
   static String monthLabel(DateTime d) => _monthLabel.format(d);
 
-  static String money(num value, [String symbol = '\$']) =>
+  static String money(num value, [String symbol = '₹']) =>
       '$symbol${_num.format(value)}';
 
   static String qty(num value) => _num.format(value);

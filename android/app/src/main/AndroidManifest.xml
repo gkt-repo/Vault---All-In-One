@@ -5,15 +5,15 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- Vault 2FA: fingerprint-bound Keystore key -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
-    <!-- Reminders (bills, events, expiry) -->
+    <!-- Reminders (bills, events, expiry) — inexact scheduling only, so no exact-alarm permission -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
-        android:label="All In One"
+        android:label="Vault - All in one"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round">
         <activity
             android:name=".MainActivity"
             android:exported="true"

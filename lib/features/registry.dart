@@ -135,8 +135,18 @@ class FeatureRegistry {
       color: Color(0xFFB71C1C),
       tier: 2,
       keywords: [
-        'pdf', 'merge', 'split', 'compress', 'organize', 'rotate',
-        'password', 'protect', 'convert', 'text', 'document', 'image'
+        'pdf',
+        'merge',
+        'split',
+        'compress',
+        'organize',
+        'rotate',
+        'password',
+        'protect',
+        'convert',
+        'text',
+        'document',
+        'image',
       ],
       builder: PdfToolsScreen.new,
     ),
@@ -209,7 +219,16 @@ class FeatureRegistry {
       icon: Icons.security_rounded,
       color: Color(0xFF455A64),
       tier: 3,
-      keywords: ['files', 'folder', 'vault', 'secure', 'private', 'pdf', 'video', 'photo'],
+      keywords: [
+        'files',
+        'folder',
+        'vault',
+        'secure',
+        'private',
+        'pdf',
+        'video',
+        'photo',
+      ],
       builder: VaultScreen.new,
     ),
     FeatureMeta(
@@ -328,9 +347,13 @@ class FeatureRegistry {
     ),
   ];
 
-  static final Map<String, FeatureMeta> byId = {
-    for (final f in all) f.id: f,
-  };
+  static final Map<String, FeatureMeta> byId = {for (final f in all) f.id: f};
 
-  static List<String> get defaultOrder => [for (final f in all) f.id];
+  /// Default tile order: alphabetical by title. A user's saved reorder (if any)
+  /// overrides this; new spaces and a reset fall back to A→Z.
+  static List<String> get defaultOrder {
+    final sorted = [...all]
+      ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+    return [for (final f in sorted) f.id];
+  }
 }

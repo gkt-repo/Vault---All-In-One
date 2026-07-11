@@ -63,7 +63,31 @@ class _GiftScreenState extends State<GiftScreen> {
 
   Future<void> _load() async {
     _items = await _dao.all(orderBy: 'date');
+    if (!mounted) return;
     setState(() => _loading = false);
+  }
+
+  Future<void> _confirmDelete(Gift g) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete gift?'),
+        content: Text('Delete the gift plan for "${g.person}"? '
+            'This cannot be undone.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _dao.delete(g.id);
+    _load();
   }
 
   @override
@@ -126,10 +150,7 @@ class _GiftScreenState extends State<GiftScreen> {
                                         fontWeight: FontWeight.bold))
                                 : null,
                             onTap: () => _edit(g),
-                            onLongPress: () async {
-                              await _dao.delete(g.id);
-                              _load();
-                            },
+                            onLongPress: () => _confirmDelete(g),
                           );
                         }).toList(),
                       ),

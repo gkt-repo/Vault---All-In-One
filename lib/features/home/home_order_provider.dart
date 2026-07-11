@@ -21,10 +21,12 @@ import '../registry.dart';
 class HomeOrderProvider extends ChangeNotifier {
   static const _kOrder = 'home.order';
   static const _kHidden = 'home.hidden';
+  static const _kFavorites = 'home.favorites';
 
   final VaultSession _session;
   List<String> _order = List.of(FeatureRegistry.defaultOrder);
   Set<String> _hidden = {};
+  Set<String> _favorites = {};
 
   HomeOrderProvider(this._session) {
     _session.addListener(_onSessionChanged);
@@ -45,6 +47,7 @@ class HomeOrderProvider extends ChangeNotifier {
       // Locked: revert to defaults so a previous space's layout isn't shown.
       _order = List.of(FeatureRegistry.defaultOrder);
       _hidden = {};
+      _favorites = {};
       notifyListeners();
     }
   }
@@ -53,6 +56,7 @@ class HomeOrderProvider extends ChangeNotifier {
     final db = AppDatabase.instance;
     final savedOrder = _decodeList(await db.getPref(_kOrder));
     _hidden = _decodeList(await db.getPref(_kHidden)).toSet();
+    _favorites = _decodeList(await db.getPref(_kFavorites)).toSet();
 
     // Keep saved ids that still exist, in saved order...
     final valid = savedOrder.where(FeatureRegistry.byId.containsKey).toList();
@@ -84,7 +88,27 @@ class HomeOrderProvider extends ChangeNotifier {
           if (_hidden.contains(id)) FeatureRegistry.byId[id]!,
       ];
 
+  /// Visible favorite tiles, in user order.
+  List<FeatureMeta> get favoriteFeatures => [
+        for (final id in _order)
+          if (!_hidden.contains(id) && _favorites.contains(id))
+            FeatureRegistry.byId[id]!,
+      ];
+
   bool isHidden(String id) => _hidden.contains(id);
+
+  bool isFavorite(String id) => _favorites.contains(id);
+
+  Future<void> toggleFavorite(String id) async {
+    if (_favorites.contains(id)) {
+      _favorites.remove(id);
+    } else {
+      _favorites.add(id);
+    }
+    await AppDatabase.instance
+        .setPref(_kFavorites, jsonEncode(_favorites.toList()));
+    notifyListeners();
+  }
 
   Future<void> reorder(int oldIndex, int newIndex) async {
     // Work against the visible list, then splice back into the full order.
@@ -115,8 +139,10 @@ class HomeOrderProvider extends ChangeNotifier {
   Future<void> resetOrder() async {
     _order = List.of(FeatureRegistry.defaultOrder);
     _hidden = {};
+    _favorites = {};
     await AppDatabase.instance.setPref(_kOrder, jsonEncode(_order));
     await AppDatabase.instance.setPref(_kHidden, jsonEncode(<String>[]));
+    await AppDatabase.instance.setPref(_kFavorites, jsonEncode(<String>[]));
     notifyListeners();
   }
 }

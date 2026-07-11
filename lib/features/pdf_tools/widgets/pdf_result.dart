@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 
+import '../../../core/vault/picker_guard.dart';
+
 /// Shows a bottom sheet summarising one or more produced files with a
 /// Save / Share action (hands the files to the OS share sheet, the same
 /// mechanism the vault uses to let files leave the cache dir).
@@ -43,9 +45,11 @@ Future<void> showPdfResult(
             const SizedBox(height: 8),
             FilledButton.icon(
               onPressed: () async {
-                await Share.shareXFiles(
-                  [for (final f in files) XFile(f.path)],
-                );
+                // Guarded so the share sheet's pause doesn't lock the session
+                // and wipe these files while the share target reads them.
+                await PickerGuard.run(() => Share.shareXFiles(
+                      [for (final f in files) XFile(f.path)],
+                    ));
               },
               icon: const Icon(Icons.ios_share),
               label: Text(files.length > 1

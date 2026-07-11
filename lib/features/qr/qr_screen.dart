@@ -318,6 +318,29 @@ class _HistoryTabState extends State<_HistoryTab> {
     setState(() => _items = items);
   }
 
+  Future<void> _confirmDelete(QrItem q) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete entry?'),
+        content: Text('Delete "${q.data}" from history? '
+            'This cannot be undone.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _qrDao.delete(q.id);
+    _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_items.isEmpty) {
@@ -337,10 +360,7 @@ class _HistoryTabState extends State<_HistoryTab> {
                   onPressed: () =>
                       Clipboard.setData(ClipboardData(text: q.data)),
                 ),
-                onLongPress: () async {
-                  await _qrDao.delete(q.id);
-                  _load();
-                },
+                onLongPress: () => _confirmDelete(q),
               ))
           .toList(),
     );

@@ -105,6 +105,7 @@ class _NotesScreenState extends State<NotesScreen> {
 
   Future<void> _load() async {
     _notes = await _dao.all(orderBy: 'updatedAt DESC');
+    if (!mounted) return;
     setState(() => _loading = false);
   }
 
@@ -286,7 +287,15 @@ class _NoteEditorState extends State<_NoteEditor> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      onPopInvokedWithResult: (didPop, _) => _save(),
+      // Block the implicit pop so the save can finish before the route closes —
+      // otherwise the caller's list reload can re-read the DB before the upsert
+      // lands and show stale content. Pop manually once saved.
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        await _save();
+        if (context.mounted) Navigator.pop(context);
+      },
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Note'),
@@ -311,6 +320,9 @@ class _NoteEditorState extends State<_NoteEditor> {
                 } else if (v == 'delete') {
                   _deleted = true;
                   await widget.dao.delete(_n.id);
+                  for (final ref in _n.images) {
+                    await MediaStore.instance.deleteBlob(ref);
+                  }
                   if (context.mounted) Navigator.pop(context);
                 }
               },
@@ -426,9 +438,11 @@ class _NoteEditorState extends State<_NoteEditor> {
               ),
             );
             if (remove != true) return;
+            final removed = _n.images[i];
             setState(() => _n.images.removeAt(i));
             _n.updatedAt = DateTime.now().millisecondsSinceEpoch;
             await widget.dao.upsert(_n);
+            await MediaStore.instance.deleteBlob(removed);
           },
           child: ClipRRect(
             borderRadius: BorderRadius.circular(10),

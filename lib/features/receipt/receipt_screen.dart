@@ -5,6 +5,7 @@ import '../../core/db/dao.dart';
 import '../../core/settings/settings_provider.dart';
 import '../../core/utils/format.dart';
 import '../../core/utils/ids.dart';
+import '../../core/vault/media_store.dart';
 import '../../core/widgets/empty_state.dart';
 import '../../core/widgets/encrypted_image.dart';
 import '../../core/widgets/photo_field.dart';
@@ -62,6 +63,7 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
 
   Future<void> _load() async {
     _items = await _dao.all(orderBy: 'date DESC');
+    if (!mounted) return;
     setState(() => _loading = false);
   }
 
@@ -152,6 +154,7 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
 
   Future<void> _delete(Receipt r) async {
     await _dao.delete(r.id);
+    if (r.photo != null) await MediaStore.instance.deleteBlob(r.photo!);
     _load();
   }
 
@@ -184,6 +187,7 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
     var date = r.date != null
         ? DateTime.fromMillisecondsSinceEpoch(r.date!)
         : DateTime.now();
+    final originalPhoto = r.photo;
     var photo = r.photo;
     await showModalBottomSheet(
       context: context,
@@ -269,6 +273,11 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
                           ..date = date.millisecondsSinceEpoch
                           ..photo = photo;
                         await _dao.upsert(r);
+                        // A replaced/removed photo leaves its old blob orphaned;
+                        // delete it so media doesn't accumulate on disk.
+                        if (originalPhoto != null && originalPhoto != photo) {
+                          await MediaStore.instance.deleteBlob(originalPhoto);
+                        }
                         if (context.mounted) Navigator.pop(context);
                         _load();
                       },

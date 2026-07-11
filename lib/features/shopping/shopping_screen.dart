@@ -6,6 +6,7 @@ import '../../core/db/dao.dart';
 import '../../core/settings/settings_provider.dart';
 import '../../core/utils/format.dart';
 import '../../core/utils/ids.dart';
+import '../../core/vault/picker_guard.dart';
 import '../../core/widgets/empty_state.dart';
 
 class ShoppingList {
@@ -81,6 +82,7 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
 
   Future<void> _load() async {
     _lists = await _listDao.all(orderBy: 'createdAt DESC');
+    if (!mounted) return;
     setState(() => _loading = false);
   }
 
@@ -176,6 +178,7 @@ class _ListDetailState extends State<_ListDetail> {
 
   Future<void> _load() async {
     _items = await _dao.all(where: 'listId = ?', whereArgs: [widget.list.id]);
+    if (!mounted) return;
     setState(() {});
   }
 
@@ -198,8 +201,8 @@ class _ListDetailState extends State<_ListDetail> {
         actions: [
           IconButton(
             icon: const Icon(Icons.share),
-            onPressed: () => Share.share(_asText(cur),
-                subject: widget.list.name),
+            onPressed: () => PickerGuard.run(() =>
+                Share.share(_asText(cur), subject: widget.list.name)),
           ),
         ],
       ),

@@ -50,6 +50,12 @@ class _AllInOneAppState extends State<AllInOneApp>
   // the session when the app is backgrounded.
   late final VaultSession _session;
 
+  // Root navigator. On lock we pop every pushed feature screen (Notes, Vault,
+  // Bills…) back to the auth gate — otherwise a screen opened with
+  // Navigator.push stays stacked above the gate with its decrypted content
+  // still in widget state, defeating the whole point of locking.
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+
   // Foreground idle auto-lock. Lock-on-background already covers a backgrounded
   // app; this covers an unlocked app left untouched in the foreground. The
   // per-space timeout is loaded on unlock; 0 disables the idle timer.
@@ -82,6 +88,10 @@ class _AllInOneAppState extends State<AllInOneApp>
     } else {
       _idleTimer?.cancel();
       _idleTimer = null;
+      // Locked: unwind any pushed feature screens so the user lands on the auth
+      // gate, not on a now-defunct screen still showing decrypted state (whose
+      // DB access would throw StateError('No active space')).
+      _navigatorKey.currentState?.popUntil((r) => r.isFirst);
     }
   }
 
@@ -128,11 +138,12 @@ class _AllInOneAppState extends State<AllInOneApp>
       ],
       child: Consumer<SettingsProvider>(
         builder: (context, settings, _) => MaterialApp(
-          title: 'All In One',
+          title: 'Vault - All in one',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light(),
           darkTheme: AppTheme.dark(),
           themeMode: settings.themeMode,
+          navigatorKey: _navigatorKey,
           // Any pointer activity resets the idle countdown. Listener observes
           // without absorbing events, so it never interferes with the UI.
           builder: (context, child) => Listener(

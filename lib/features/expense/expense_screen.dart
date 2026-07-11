@@ -5,6 +5,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../core/settings/settings_provider.dart';
 import '../../core/utils/format.dart';
+import '../../core/vault/picker_guard.dart';
 import '../../core/widgets/empty_state.dart';
 import 'expense_models.dart';
 import 'expense_provider.dart';
@@ -64,7 +65,8 @@ class _ExpenseViewState extends State<_ExpenseView> {
           IconButton(
             tooltip: 'Export CSV',
             icon: const Icon(Icons.ios_share_rounded),
-            onPressed: () => Share.share(p.toCsv(), subject: 'Expenses export'),
+            onPressed: () => PickerGuard.run(
+                () => Share.share(p.toCsv(), subject: 'Expenses export')),
           ),
         ],
       ),

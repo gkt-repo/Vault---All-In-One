@@ -45,12 +45,22 @@ class BiometricKey {
   ///
   /// Throws [BiometricException] on cancellation, unavailability, or key
   /// invalidation.
-  Future<Uint8List> getBioSecret() async {
+  ///
+  /// Pass [recreateOnInvalidation] only from **registration**: if the
+  /// underlying keystore key has been permanently invalidated (fingerprints
+  /// re-enrolled), the dead key is deleted and regenerated so a fresh space can
+  /// still be created. Login/changePassword leave it false so an invalidated
+  /// key surfaces as `key_invalidated` rather than minting a new key that can
+  /// never open the existing spaces.
+  Future<Uint8List> getBioSecret({bool recreateOnInvalidation = false}) async {
     if (!_supported) {
       throw BiometricException('unavailable', 'biometrics require Android');
     }
     try {
-      final bytes = await _channel.invokeMethod<Uint8List>('getBioSecret');
+      final bytes = await _channel.invokeMethod<Uint8List>(
+        'getBioSecret',
+        {'recreateOnInvalidation': recreateOnInvalidation},
+      );
       if (bytes == null || bytes.isEmpty) {
         throw BiometricException('unavailable', 'no secret returned');
       }

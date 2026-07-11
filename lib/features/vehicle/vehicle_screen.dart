@@ -133,6 +133,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
 
   Future<void> _load() async {
     _vehicles = await _vehicleDao.all(orderBy: 'createdAt');
+    if (!mounted) return;
     setState(() => _loading = false);
   }
 
@@ -318,6 +319,7 @@ class _VehicleDetailState extends State<_VehicleDetail> {
         where: 'vehicleId = ?', whereArgs: [widget.vehicle.id], orderBy: 'date DESC');
     _service = await _serviceDao.all(
         where: 'vehicleId = ?', whereArgs: [widget.vehicle.id], orderBy: 'date DESC');
+    if (!mounted) return;
     setState(() {});
   }
 

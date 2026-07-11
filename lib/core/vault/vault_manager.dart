@@ -60,8 +60,24 @@ class VaultManager {
     if (password.isEmpty) {
       throw VaultException('Password cannot be empty');
     }
-    final bioSecret = await BiometricKey.instance.getBioSecret();
+    // Registration may regenerate a fingerprint-invalidated key so a fresh
+    // space is still creatable after the user changes their fingerprints.
+    final bioSecret =
+        await BiometricKey.instance.getBioSecret(recreateOnInvalidation: true);
     final pepper = await _pepper();
+
+    final slots = await _slotStore();
+    final occupied = await _occupied();
+
+    // Refuse if this password already unlocks an existing space. Login opens the
+    // first slot whose tag verifies, so registering a second space under the
+    // same password would silently strand it — reachable by neither login (the
+    // earlier slot always wins) nor a second register. Try the password against
+    // every occupied slot first and bail out before allocating a new one.
+    if (await _passwordUnlocksExisting(password, pepper, bioSecret, slots, occupied)) {
+      VaultCrypto.zero(bioSecret);
+      throw VaultException('A space with this password already exists');
+    }
 
     final salt = VaultCrypto.randomBytes(VaultCrypto.saltLength);
     final pwKey = await VaultCrypto.argon2id(password, salt, pepper);
@@ -69,8 +85,6 @@ class VaultManager {
     final masterKey = VaultCrypto.randomKey();
     final wrapped = await VaultCrypto.aesGcmWrap(masterKey, kek);
 
-    final slots = await _slotStore();
-    final occupied = await _occupied();
     final idx = slots.pickWritableSlot(occupied);
     if (idx == null) {
       _zeroAll([bioSecret, pwKey, kek]);
@@ -95,6 +109,27 @@ class VaultManager {
     // Intermediate secrets are no longer needed once the space is open.
     _zeroAll([bioSecret, pwKey, kek]);
     session.onUnlocked(slotIndex: idx, isGuest: false, masterKey: masterKey);
+  }
+
+  /// Whether [password] (+ the fingerprint secret) unwraps any currently
+  /// occupied slot. Used by [register] to reject a password that already opens a
+  /// space. Does not consume the caller's [bioSecret]; the caller zeroes it.
+  Future<bool> _passwordUnlocksExisting(String password, Uint8List pepper,
+      Uint8List bioSecret, SlotStore slots, Set<int> occupied) async {
+    for (final i in occupied) {
+      final raw = await slots.readSlot(i);
+      final pwKey =
+          await VaultCrypto.argon2id(password, SlotStore.saltOf(raw), pepper);
+      final kek = await VaultCrypto.hkdf(pwKey, bioSecret);
+      final master = await VaultCrypto.aesGcmUnwrap(SlotStore.wrappedOf(raw), kek);
+      VaultCrypto.zero(pwKey);
+      VaultCrypto.zero(kek);
+      if (master != null) {
+        VaultCrypto.zero(master);
+        return true;
+      }
+    }
+    return false;
   }
 
   // ---- Login --------------------------------------------------------------
@@ -296,11 +331,19 @@ class VaultManager {
     // which is created encrypted with dbKey. sqlcipher_export clones schema+data.
     final db = await openDatabase(legacyPath);
     try {
+      // sqlcipher_export copies schema + data but NOT user_version, which would
+      // leave the new DB at version 0. openSpace() would then treat it as a
+      // fresh install and run onCreate against tables that already exist,
+      // crashing the first registration. Carry the legacy version across so the
+      // subsequent open runs the correct upgrade path (or none) instead.
+      final legacyVersion =
+          Sqflite.firstIntValue(await db.rawQuery('PRAGMA user_version')) ?? 0;
       await db.rawQuery(
         "ATTACH DATABASE ? AS enc KEY ?",
         [spaceDbPath, dbKey],
       );
       await db.rawQuery("SELECT sqlcipher_export('enc')");
+      await db.execute("PRAGMA enc.user_version = $legacyVersion");
       await db.execute("DETACH DATABASE enc");
     } finally {
       await db.close();

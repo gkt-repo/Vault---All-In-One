@@ -29,6 +29,9 @@ class _OrganizePagesScreenState extends State<OrganizePagesScreen> {
       message: 'Opening…',
     );
     if (count == null || !mounted) return;
+    // Drop cached thumbnails of the previously-open PDF so tiles don't show its
+    // pages and its bitmaps aren't retained in memory.
+    PdfPageThumb.clearCache();
     setState(() {
       _pdf = file;
       _pages = [for (var i = 0; i < count; i++) _Page(i)];

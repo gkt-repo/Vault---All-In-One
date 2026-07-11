@@ -96,6 +96,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
       if (a.priority != b.priority) return b.priority - a.priority;
       return (a.due ?? 1 << 62).compareTo(b.due ?? 1 << 62);
     });
+    if (!mounted) return;
     setState(() => _loading = false);
   }
 
@@ -118,16 +119,18 @@ class _PlannerScreenState extends State<PlannerScreen> {
             Tab(text: 'Goals', icon: Icon(Icons.flag_outlined)),
           ]),
         ),
-        floatingActionButton: FloatingActionButton(
-          onPressed: () {
-            final tab = DefaultTabController.of(context).index;
-            if (tab == 0) {
-              _editTask(Task(title: ''));
-            } else {
-              _addGoal();
-            }
-          },
-          child: const Icon(Icons.add),
+        floatingActionButton: Builder(
+          builder: (context) => FloatingActionButton(
+            onPressed: () {
+              final tab = DefaultTabController.of(context).index;
+              if (tab == 0) {
+                _editTask(Task(title: ''));
+              } else {
+                _addGoal();
+              }
+            },
+            child: const Icon(Icons.add),
+          ),
         ),
         body: _loading
             ? const Center(child: CircularProgressIndicator())

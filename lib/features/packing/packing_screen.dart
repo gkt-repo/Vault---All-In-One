@@ -79,6 +79,7 @@ class _PackingScreenState extends State<PackingScreen> {
 
   Future<void> _load() async {
     _lists = await _listDao.all(orderBy: 'createdAt DESC');
+    if (!mounted) return;
     setState(() => _loading = false);
   }
 
@@ -195,6 +196,7 @@ class _PackingDetailState extends State<_PackingDetail> {
 
   Future<void> _load() async {
     _items = await _itemDao.all(where: 'listId = ?', whereArgs: [widget.list.id]);
+    if (!mounted) return;
     setState(() {});
   }
 

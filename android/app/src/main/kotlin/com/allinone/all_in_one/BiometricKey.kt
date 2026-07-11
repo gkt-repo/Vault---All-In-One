@@ -47,7 +47,7 @@ class BiometricKey(private val activity: FragmentActivity) {
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "isAvailable" -> result.success(isAvailable())
-            "getBioSecret" -> getBioSecret(result)
+            "getBioSecret" -> getBioSecret(call, result)
             else -> result.notImplemented()
         }
     }
@@ -82,11 +82,38 @@ class BiometricKey(private val activity: FragmentActivity) {
         return kg.generateKey()
     }
 
-    private fun getBioSecret(result: MethodChannel.Result) {
+    private fun deleteKey() {
+        val ks = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+        if (ks.containsAlias(KEY_ALIAS)) ks.deleteEntry(KEY_ALIAS)
+    }
+
+    /**
+     * Return an HMAC [Mac] initialised with the fingerprint-bound key.
+     *
+     * If the key has been permanently invalidated (fingerprints re-enrolled)
+     * and [recreateOnInvalidation] is set, delete the dead key and regenerate
+     * it. This is only safe for **registration**: old protected spaces are
+     * already unrecoverable once the key is invalidated (documented, intentional),
+     * but without regenerating, even creating a brand-new space would fail
+     * forever — the user could neither log in nor register without wiping app
+     * data. Login/changePassword pass `false` so an invalidated key surfaces as
+     * `key_invalidated` instead of silently minting a key that can't open them.
+     */
+    private fun initMac(recreateOnInvalidation: Boolean): Mac {
+        return try {
+            Mac.getInstance("HmacSHA256").apply { init(getOrCreateKey()) }
+        } catch (e: android.security.keystore.KeyPermanentlyInvalidatedException) {
+            if (!recreateOnInvalidation) throw e
+            deleteKey()
+            Mac.getInstance("HmacSHA256").apply { init(getOrCreateKey()) }
+        }
+    }
+
+    private fun getBioSecret(call: MethodCall, result: MethodChannel.Result) {
+        val recreateOnInvalidation = call.argument<Boolean>("recreateOnInvalidation") ?: false
         val mac: Mac
         try {
-            mac = Mac.getInstance("HmacSHA256")
-            mac.init(getOrCreateKey())
+            mac = initMac(recreateOnInvalidation)
         } catch (e: android.security.keystore.KeyPermanentlyInvalidatedException) {
             // Biometrics changed -> key gone. Surface a distinct error so the
             // Dart side can explain that the vault is no longer accessible.

@@ -225,8 +225,9 @@ class _SettingsSheet extends StatelessWidget {
       final file = await _withBusy(
           context, 'Encrypting backup…', () => BackupService.export(pass));
       if (file == null) return;
-      await Share.shareXFiles([XFile(file.path)],
-          subject: 'All In One backup');
+      // Guarded so the share sheet's pause doesn't lock the session mid-share.
+      await PickerGuard.run(() => Share.shareXFiles([XFile(file.path)],
+          subject: 'Vault - All in one backup'));
     } on BackupException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.message)));
     } catch (e) {

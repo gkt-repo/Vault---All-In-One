@@ -23,13 +23,22 @@ class PdfPageThumb extends StatefulWidget {
     this.password,
   });
 
+  /// Drops all cached page bitmaps. Call when the source PDF changes so stale
+  /// thumbnails aren't retained in memory.
+  static void clearCache() => _PdfPageThumbState.clearCache();
+
   @override
   State<PdfPageThumb> createState() => _PdfPageThumbState();
 }
 
 class _PdfPageThumbState extends State<PdfPageThumb> {
-  // Cache keyed by "path|page" so the same page renders once per screen.
+  // Cache keyed by "path|page" so the same page renders once per screen. Bounded
+  // (insertion-ordered eviction of the oldest entry) so switching between large
+  // PDFs doesn't retain every rendered page for the app's lifetime.
   static final Map<String, Uint8List> _cache = {};
+  static const _maxCacheEntries = 48;
+
+  static void clearCache() => _cache.clear();
 
   Uint8List? _bytes;
   bool _failed = false;
@@ -40,6 +49,21 @@ class _PdfPageThumbState extends State<PdfPageThumb> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void didUpdateWidget(PdfPageThumb oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Reorderable grids reuse elements by page-index key, so a tile can be
+    // rebound to a different PDF/page/password. Re-render when that happens or
+    // it keeps showing the previous PDF's page.
+    if (oldWidget.pdf.path != widget.pdf.path ||
+        oldWidget.pageIndex != widget.pageIndex ||
+        oldWidget.password != widget.password) {
+      _bytes = null;
+      _failed = false;
+      _load();
+    }
   }
 
   Future<void> _load() async {
@@ -56,6 +80,9 @@ class _PdfPageThumbState extends State<PdfPageThumb> {
         password: widget.password,
       );
       _cache[_key] = data;
+      if (_cache.length > _maxCacheEntries) {
+        _cache.remove(_cache.keys.first);
+      }
       if (mounted) setState(() => _bytes = data);
     } catch (_) {
       if (mounted) setState(() => _failed = true);

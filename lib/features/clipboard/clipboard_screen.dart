@@ -45,6 +45,7 @@ class _ClipboardScreenState extends State<ClipboardScreen> {
 
   Future<void> _load() async {
     _clips = await _dao.all(orderBy: 'favorite DESC, createdAt DESC');
+    if (!mounted) return;
     setState(() => _loading = false);
   }
 

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/db/dao.dart';
 import '../../core/utils/format.dart';
 import '../../core/utils/ids.dart';
+import '../../core/vault/media_store.dart';
 import '../../core/widgets/empty_state.dart';
 import '../../core/widgets/photo_field.dart';
 
@@ -60,7 +61,33 @@ class _WarrantyScreenState extends State<WarrantyScreen> {
   Future<void> _load() async {
     _items = await _dao.all(orderBy: 'expiry');
     _items.sort((a, b) => (a.expiry ?? 1 << 62).compareTo(b.expiry ?? 1 << 62));
+    if (!mounted) return;
     setState(() => _loading = false);
+  }
+
+  Future<void> _confirmDelete(Warranty w) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete warranty?'),
+        content: Text('Delete "${w.product}"? This cannot be undone.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _dao.delete(w.id);
+    if (w.invoicePhoto != null) {
+      await MediaStore.instance.deleteBlob(w.invoicePhoto!);
+    }
+    _load();
   }
 
   @override
@@ -100,10 +127,7 @@ class _WarrantyScreenState extends State<WarrantyScreen> {
                           ? const Icon(Icons.image, size: 18)
                           : null,
                       onTap: () => _edit(w),
-                      onLongPress: () async {
-                        await _dao.delete(w.id);
-                        _load();
-                      },
+                      onLongPress: () => _confirmDelete(w),
                     );
                   }).toList(),
                 ),
@@ -118,6 +142,7 @@ class _WarrantyScreenState extends State<WarrantyScreen> {
         : null;
     var expiry =
         w.expiry != null ? DateTime.fromMillisecondsSinceEpoch(w.expiry!) : null;
+    final originalPhoto = w.invoicePhoto;
     var photo = w.invoicePhoto;
     await showModalBottomSheet(
       context: context,
@@ -162,6 +187,11 @@ class _WarrantyScreenState extends State<WarrantyScreen> {
                     ..note = note.text.trim()
                     ..invoicePhoto = photo;
                   await _dao.upsert(w);
+                  // A replaced/removed photo leaves its old blob orphaned;
+                  // delete it so media doesn't accumulate on disk.
+                  if (originalPhoto != null && originalPhoto != photo) {
+                    await MediaStore.instance.deleteBlob(originalPhoto);
+                  }
                   if (context.mounted) Navigator.pop(context);
                   _load();
                 },

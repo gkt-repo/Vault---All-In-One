@@ -16,7 +16,7 @@ class AppDatabase {
   AppDatabase._();
   static final AppDatabase instance = AppDatabase._();
 
-  static const int _dbVersion = 3;
+  static const int _dbVersion = 4;
 
   Database? _db;
 
@@ -102,6 +102,19 @@ class AppDatabase {
           SELECT id, NULL, title, 0, filePath, NULL, NULL, createdAt
           FROM document WHERE filePath IS NOT NULL''',
       'DROP TABLE document',
+    ],
+    // v4: Bill Reminder payment history — every time a bill is marked paid (or a
+    // repeating bill is advanced) we log a row here so the user can review when
+    // and how much was paid/received, independent of the bill's current state.
+    4: [
+      '''CREATE TABLE bill_payment(
+          id TEXT PRIMARY KEY,
+          billId TEXT NOT NULL,
+          name TEXT NOT NULL,
+          type TEXT,
+          amount REAL NOT NULL DEFAULT 0,
+          paidAt INTEGER NOT NULL
+        )''',
     ],
   };
 
@@ -210,6 +223,14 @@ class AppDatabase {
         repeatEvery TEXT,
         paid INTEGER NOT NULL DEFAULT 0,
         notifId INTEGER
+      )''',
+    '''CREATE TABLE bill_payment(
+        id TEXT PRIMARY KEY,
+        billId TEXT NOT NULL,
+        name TEXT NOT NULL,
+        type TEXT,
+        amount REAL NOT NULL DEFAULT 0,
+        paidAt INTEGER NOT NULL
       )''',
 
     // ---- Vehicle Service Log ----

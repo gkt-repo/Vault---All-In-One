@@ -39,7 +39,7 @@ class SettingsProvider extends ChangeNotifier {
     themeMode = themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
   }
 
-  String get currency => _prefs.getString(_kCurrency) ?? '\$';
+  String get currency => _prefs.getString(_kCurrency) ?? '₹';
   set currency(String value) {
     _prefs.setString(_kCurrency, value);
     notifyListeners();

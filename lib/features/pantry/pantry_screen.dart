@@ -60,6 +60,7 @@ class _PantryScreenState extends State<PantryScreen> {
   Future<void> _load() async {
     _items = await _dao.all(orderBy: 'expiry');
     _items.sort((a, b) => (a.expiry ?? 1 << 62).compareTo(b.expiry ?? 1 << 62));
+    if (!mounted) return;
     setState(() => _loading = false);
   }
 

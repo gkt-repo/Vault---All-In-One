@@ -68,6 +68,10 @@ class MediaStore {
       try {
         final f = File(path);
         if (f.existsSync()) f.deleteSync();
+        // Each handoff lives in its own per-ref slot dir; remove it too so
+        // empty directories don't accumulate across the session.
+        final slot = f.parent;
+        if (slot.existsSync()) slot.deleteSync();
       } catch (_) {
         // best effort — the OS temp cleaner will eventually reclaim it.
       }
@@ -167,6 +171,26 @@ class MediaStore {
   /// can map a DB reference back to its on-disk blob.
   static String tokenOf(String ref) => _tokenOf(ref);
 
+  /// Permanently delete the encrypted blob backing [ref] and drop its cached
+  /// plaintext. Call this whenever the DB row (or list entry) that referenced it
+  /// is deleted or overwritten, so blobs don't accumulate forever — and so
+  /// deleted media isn't re-encrypted into every future backup by [exportAll].
+  /// No-op for legacy plaintext refs (whose files live outside this dir) and
+  /// when the store is closed.
+  Future<void> deleteBlob(String ref) async {
+    if (!isEncryptedRef(ref)) return;
+    final dir = _dir;
+    if (dir == null) return;
+    final token = _tokenOf(ref);
+    _cache.remove(token);
+    try {
+      final f = File(p.join(dir, token));
+      if (await f.exists()) await f.delete();
+    } catch (_) {
+      // best effort — a missing/locked blob is not worth failing the delete.
+    }
+  }
+
   /// Decrypt every blob in this space's media dir, keyed by token. Used by the
   /// backup export to capture all encrypted media (legacy bare-path media that
   /// lives outside this dir is not captured — a documented limitation).
@@ -208,8 +232,15 @@ class MediaStore {
     if (bytes == null) return null;
     final name = displayName(ref);
     final safe = name.isEmpty ? 'document' : p.basename(name);
-    await Directory(tempDir).create(recursive: true);
-    final out = File(p.join(tempDir, safe));
+    // Namespace each handoff under a per-ref token subdirectory so two files
+    // sharing a display name (e.g. two `report.pdf`s) don't overwrite each
+    // other's decrypted copy within a single unlocked session.
+    final slot = isEncryptedRef(ref)
+        ? _tokenOf(ref)
+        : VaultCrypto.toHex(VaultCrypto.randomBytes(8));
+    final dir = Directory(p.join(tempDir, slot));
+    await dir.create(recursive: true);
+    final out = File(p.join(dir.path, safe));
     await out.writeAsBytes(bytes, flush: true);
     _tempHandoffs.add(out.path);
     return out;

@@ -49,6 +49,47 @@ class Bill {
       );
 }
 
+/// A logged payment/receipt event, written whenever a bill is marked paid or a
+/// repeating bill is advanced. Kept separate from [Bill] so history survives
+/// even after the bill itself changes state or is edited.
+class PaymentRecord {
+  final String id;
+  String billId;
+  String name;
+  String? type;
+  double amount;
+  int paidAt;
+  PaymentRecord({
+    String? id,
+    required this.billId,
+    required this.name,
+    this.type,
+    this.amount = 0,
+    required this.paidAt,
+  }) : id = id ?? newId();
+  Map<String, Object?> toMap() => {
+        'id': id,
+        'billId': billId,
+        'name': name,
+        'type': type,
+        'amount': amount,
+        'paidAt': paidAt,
+      };
+  factory PaymentRecord.fromMap(Map<String, Object?> m) => PaymentRecord(
+        id: m['id'] as String,
+        billId: m['billId'] as String,
+        name: m['name'] as String,
+        type: m['type'] as String?,
+        amount: (m['amount'] as num).toDouble(),
+        paidAt: m['paidAt'] as int,
+      );
+}
+
+// Udhar = money owed *to* the user (a receivable) rather than a bill to pay.
+// Treated specially throughout: incoming direction, "Receive" wording, and a
+// distinct colour so it reads apart from outgoing bills.
+const _udharType = 'Udhar (owed to me)';
+
 const _billTypes = [
   'Electricity',
   'Water',
@@ -56,6 +97,7 @@ const _billTypes = [
   'Internet',
   'Insurance',
   'Phone',
+  _udharType,
   'Custom',
 ];
 
@@ -68,8 +110,12 @@ class BillScreen extends StatefulWidget {
 
 class _BillScreenState extends State<BillScreen> {
   final _dao = Dao<Bill>('bill', toMap: (b) => b.toMap(), fromMap: Bill.fromMap);
+  final _payments = Dao<PaymentRecord>('bill_payment',
+      toMap: (p) => p.toMap(), fromMap: PaymentRecord.fromMap);
   List<Bill> _bills = [];
   bool _loading = true;
+
+  static bool _isUdhar(Bill b) => b.type == _udharType;
 
   @override
   void initState() {
@@ -79,6 +125,7 @@ class _BillScreenState extends State<BillScreen> {
 
   Future<void> _load() async {
     _bills = await _dao.all(orderBy: 'dueDate');
+    if (!mounted) return;
     setState(() => _loading = false);
   }
 
@@ -86,7 +133,16 @@ class _BillScreenState extends State<BillScreen> {
   Widget build(BuildContext context) {
     final cur = context.watch<SettingsProvider>().currency;
     return Scaffold(
-      appBar: AppBar(title: const Text('Bill Reminders')),
+      appBar: AppBar(
+        title: const Text('Bill Reminders'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.history),
+            tooltip: 'Payment history',
+            onPressed: _showHistory,
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _edit(Bill(
             name: '', dueDate: DateTime.now().millisecondsSinceEpoch)),
@@ -104,6 +160,11 @@ class _BillScreenState extends State<BillScreen> {
                   children: _bills.map((b) {
                     final due = DateTime.fromMillisecondsSinceEpoch(b.dueDate);
                     final overdue = !b.paid && due.isBefore(DateTime.now());
+                    final udhar = _isUdhar(b);
+                    final settledColor = udhar ? Colors.blue : Colors.green;
+                    final leadColor = b.paid
+                        ? settledColor
+                        : (overdue ? Colors.red : Colors.orange);
                     return Dismissible(
                       key: ValueKey(b.id),
                       direction: DismissDirection.endToStart,
@@ -113,6 +174,7 @@ class _BillScreenState extends State<BillScreen> {
                         padding: const EdgeInsets.only(right: 20),
                         child: const Icon(Icons.delete, color: Colors.white),
                       ),
+                      confirmDismiss: (_) => _confirmDelete(b),
                       onDismissed: (_) async {
                         await NotificationService.instance.cancel(b.notifId);
                         await _dao.delete(b.id);
@@ -120,17 +182,12 @@ class _BillScreenState extends State<BillScreen> {
                       },
                       child: ListTile(
                         leading: CircleAvatar(
-                          backgroundColor: (b.paid
-                                  ? Colors.green
-                                  : (overdue ? Colors.red : Colors.orange))
-                              .withValues(alpha: 0.15),
+                          backgroundColor: leadColor.withValues(alpha: 0.15),
                           child: Icon(
                               b.paid
-                                  ? Icons.check
+                                  ? (udhar ? Icons.call_received : Icons.check)
                                   : Icons.notifications_active_outlined,
-                              color: b.paid
-                                  ? Colors.green
-                                  : (overdue ? Colors.red : Colors.orange)),
+                              color: leadColor),
                         ),
                         title: Text(b.name),
                         subtitle: Text(
@@ -144,7 +201,10 @@ class _BillScreenState extends State<BillScreen> {
                             Text(Fmt.money(b.amount, cur),
                                 style: const TextStyle(
                                     fontWeight: FontWeight.bold)),
-                            Text(b.paid ? 'Paid' : 'Mark paid',
+                            Text(
+                                b.paid
+                                    ? (udhar ? 'Received' : 'Paid')
+                                    : (udhar ? 'Mark received' : 'Mark paid'),
                                 style: TextStyle(
                                     fontSize: 11,
                                     color: Theme.of(context)
@@ -162,7 +222,51 @@ class _BillScreenState extends State<BillScreen> {
   }
 
   Future<void> _togglePaid(Bill b) async {
-    if (!b.paid && b.repeatEvery != null) {
+    final udhar = _isUdhar(b);
+    // Confirm before changing state — a tap is easy to trigger accidentally.
+    final settling = !b.paid; // are we marking it paid/received (vs unmarking)?
+    final title = settling
+        ? (udhar ? 'Mark as received?' : 'Mark as paid?')
+        : (udhar ? 'Mark as not received?' : 'Mark as unpaid?');
+    final body = settling
+        ? (b.repeatEvery != null
+            ? '"${b.name}" will be logged and moved to its next ${b.repeatEvery} due date.'
+            : (udhar
+                ? 'Log that you received "${b.name}"?'
+                : 'Log "${b.name}" as paid?'))
+        : 'This will move "${b.name}" back to unpaid. The history entry stays.';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(settling
+                  ? (udhar ? 'Received' : 'Mark paid')
+                  : 'Confirm')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    if (settling) {
+      // Log the payment/receipt before mutating the bill so history is captured
+      // regardless of what happens to the bill's state afterwards.
+      await _payments.upsert(PaymentRecord(
+        billId: b.id,
+        name: b.name,
+        type: b.type,
+        amount: b.amount,
+        paidAt: DateTime.now().millisecondsSinceEpoch,
+      ));
+    }
+
+    if (settling && b.repeatEvery != null) {
       // Marking a repeating bill paid advances it to the next occurrence and
       // reschedules the reminder, so it keeps recurring instead of staying paid.
       final next = _nextDueDate(
@@ -180,23 +284,141 @@ class _BillScreenState extends State<BillScreen> {
       );
     } else {
       b.paid = !b.paid;
+      await NotificationService.instance.cancel(b.notifId);
+      if (b.paid) {
+        // A settled non-repeating bill must not keep firing its reminder.
+        b.notifId = null;
+      } else {
+        // Re-opened: reschedule the reminder for its due date at 9am.
+        final due = DateTime.fromMillisecondsSinceEpoch(b.dueDate);
+        final when = DateTime(due.year, due.month, due.day, 9);
+        b.notifId = await NotificationService.instance.schedule(
+          title: 'Bill due: ${b.name}',
+          body: 'Your ${b.type ?? 'bill'} is due today.',
+          when: when,
+          idSeed: b.id,
+        );
+      }
     }
     await _dao.upsert(b);
     _load();
   }
 
+  /// Confirmation popup for the swipe-to-delete gesture.
+  Future<bool> _confirmDelete(Bill b) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete reminder?'),
+        content: Text(
+            'Delete "${b.name}"? Its payment history will be kept.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Delete')),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
+  /// Bottom sheet listing every logged payment/receipt, newest first.
+  Future<void> _showHistory() async {
+    final cur = context.read<SettingsProvider>().currency;
+    final records =
+        await _payments.all(orderBy: 'paidAt DESC');
+    if (!mounted) return;
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        maxChildSize: 0.9,
+        builder: (_, controller) => records.isEmpty
+            ? const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Text('No payments logged yet.'),
+                ),
+              )
+            : ListView.builder(
+                controller: controller,
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
+                itemCount: records.length + 1,
+                itemBuilder: (_, i) {
+                  if (i == 0) {
+                    return const Padding(
+                      padding: EdgeInsets.fromLTRB(16, 8, 16, 12),
+                      child: Text('Payment history',
+                          style: TextStyle(
+                              fontSize: 18, fontWeight: FontWeight.bold)),
+                    );
+                  }
+                  final p = records[i - 1];
+                  final udhar = p.type == _udharType;
+                  final when =
+                      DateTime.fromMillisecondsSinceEpoch(p.paidAt);
+                  return ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor:
+                          (udhar ? Colors.blue : Colors.green)
+                              .withValues(alpha: 0.15),
+                      child: Icon(
+                          udhar ? Icons.call_received : Icons.check,
+                          color: udhar ? Colors.blue : Colors.green),
+                    ),
+                    title: Text(p.name),
+                    subtitle: Text(
+                        '${p.type ?? ''} • ${Fmt.date(when)}'),
+                    trailing: Text(Fmt.money(p.amount, cur),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.bold)),
+                  );
+                },
+              ),
+      ),
+    );
+  }
+
   // Advances [from] by one repeat period, skipping ahead until the result is in
   // the future so a long-overdue repeating bill lands on its next real due date.
+  //
+  // The original day-of-month is kept as the anchor and clamped to each target
+  // month's length, so a bill due on the 31st doesn't drift later every cycle
+  // (Jan 31 -> Feb 28/29 -> Mar 31, not Jan 31 -> "Feb 31" -> Mar 3 -> …). The
+  // same clamping keeps a yearly Feb 29 bill on Feb 28 in non-leap years.
   DateTime _nextDueDate(DateTime from, String repeatEvery) {
-    var next = from;
+    final anchorDay = from.day;
+    var year = from.year;
+    var month = from.month;
     final now = DateTime.now();
+    DateTime next;
     do {
-      next = repeatEvery == 'yearly'
-          ? DateTime(next.year + 1, next.month, next.day)
-          : DateTime(next.year, next.month + 1, next.day);
+      if (repeatEvery == 'yearly') {
+        year += 1;
+      } else {
+        month += 1;
+        if (month > 12) {
+          month = 1;
+          year += 1;
+        }
+      }
+      final lastDay = _daysInMonth(year, month);
+      next = DateTime(year, month, anchorDay < lastDay ? anchorDay : lastDay);
     } while (next.isBefore(now));
     return next;
   }
+
+  // Number of days in [month] of [year]. Day 0 of the following month rolls
+  // back to the last day of this one.
+  static int _daysInMonth(int year, int month) =>
+      DateTime(year, month + 1, 0).day;
 
   Future<void> _edit(Bill bill) async {
     await showModalBottomSheet(
@@ -206,16 +428,20 @@ class _BillScreenState extends State<BillScreen> {
       builder: (_) => _BillSheet(
         bill: bill,
         onSave: (b) async {
-          // (Re)schedule a reminder for the due date at 9am.
+          // (Re)schedule a reminder for the due date at 9am — but never for an
+          // already-settled bill, or it would fire "due today" for a paid bill.
           await NotificationService.instance.cancel(b.notifId);
-          final due = DateTime.fromMillisecondsSinceEpoch(b.dueDate);
-          final when = DateTime(due.year, due.month, due.day, 9);
-          b.notifId = await NotificationService.instance.schedule(
-            title: 'Bill due: ${b.name}',
-            body: 'Your ${b.type ?? 'bill'} is due today.',
-            when: when,
-            idSeed: b.id,
-          );
+          b.notifId = null;
+          if (!b.paid) {
+            final due = DateTime.fromMillisecondsSinceEpoch(b.dueDate);
+            final when = DateTime(due.year, due.month, due.day, 9);
+            b.notifId = await NotificationService.instance.schedule(
+              title: 'Bill due: ${b.name}',
+              body: 'Your ${b.type ?? 'bill'} is due today.',
+              when: when,
+              idSeed: b.id,
+            );
+          }
           await _dao.upsert(b);
           _load();
         },
