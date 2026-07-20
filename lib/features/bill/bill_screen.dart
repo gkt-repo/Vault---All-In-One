@@ -69,9 +69,10 @@ class Bill {
   bool paid;
   int? notifId;
   String? walletId;
-  // Only set for Amount Receivable bills: the id of the outflow Expense
-  // created when the bill was added (money handed out up front). Used to
-  // reverse that expense if the receivable is deleted before being received.
+  String? note;
+  // Only set for borrow/lend entries: the id of the cash movement posted when
+  // the entry was added. Used to reverse that movement if it is deleted before
+  // being settled.
   String? expenseId;
   Bill({
     String? id,
@@ -83,6 +84,7 @@ class Bill {
     this.paid = false,
     this.notifId,
     this.walletId,
+    this.note,
     this.expenseId,
   }) : id = id ?? newId();
   Map<String, Object?> toMap() => {
@@ -95,6 +97,7 @@ class Bill {
     'paid': paid ? 1 : 0,
     'notifId': notifId,
     'walletId': walletId,
+    'note': note,
     'expenseId': expenseId,
   };
   factory Bill.fromMap(Map<String, Object?> m) => Bill(
@@ -107,6 +110,7 @@ class Bill {
     paid: (m['paid'] as int? ?? 0) == 1,
     notifId: m['notifId'] as int?,
     walletId: m['walletId'] as String?,
+    note: m['note'] as String?,
     expenseId: m['expenseId'] as String?,
   );
 }
@@ -123,8 +127,7 @@ class PaymentRecord {
   int paidAt;
   String eventType;
   int? dueDate;
-  // Id of the Expense (a plain 'expense' for a paid bill, an 'income' for a
-  // received Amount Receivable) created in the Expense Tracker for this event.
+  // Id of the Expense Tracker row created for this settlement event.
   String? expenseId;
   PaymentRecord({
     String? id,
@@ -161,17 +164,36 @@ class PaymentRecord {
   );
 }
 
-// Amount Receivable = money owed *to* the user (they lent it out) rather than
-// a bill they owe. Treated specially throughout: incoming direction, an
-// outflow expense posted immediately (money already handed over), a "Receive"
-// wording, and a distinct colour so it reads apart from outgoing bills.
-const _receivableType = 'Amount Receivable';
+class _AddedHistoryEntry {
+  final String name;
+  final String? type;
+  final double amount;
+  final int? eventAt;
+  final int? dueDate;
+  final bool inferredFirst;
 
-// Renter = rent the user (as house owner) collects from a tenant. Like a
-// receivable it's incoming money that posts as Income to the Expense Tracker
-// when marked received, but there's no money handed over up front, so — unlike
-// a receivable — nothing is posted when the bill is added, only on receipt.
+  const _AddedHistoryEntry({
+    required this.name,
+    this.type,
+    required this.amount,
+    this.eventAt,
+    this.dueDate,
+    this.inferredFirst = false,
+  });
+
+  factory _AddedHistoryEntry.fromRecord(PaymentRecord r) => _AddedHistoryEntry(
+    name: r.name,
+    type: r.type,
+    amount: r.amount,
+    eventAt: r.paidAt,
+    dueDate: r.dueDate,
+  );
+}
+
+const _borrowType = 'Borrow';
+const _lendType = 'Lend';
 const _renterType = 'Renter';
+const _legacyReceivableType = 'Amount Receivable';
 
 const _billTypes = [
   'Electricity',
@@ -180,16 +202,32 @@ const _billTypes = [
   'Internet',
   'Insurance',
   'Phone',
-  _receivableType,
-  _renterType,
   'Custom',
 ];
 
+const _borrowLendTypes = [_borrowType, _lendType];
+const _renterTypes = [_renterType];
+
+enum _BillFeatureMode { bills, borrowLend, renters }
+
 class BillScreen extends StatefulWidget {
-  const BillScreen({super.key});
+  const BillScreen({super.key}) : _mode = _BillFeatureMode.bills;
+
+  const BillScreen._({super.key, required this._mode});
+
+  final _BillFeatureMode _mode;
 
   @override
   State<BillScreen> createState() => _BillScreenState();
+}
+
+class BorrowLendScreen extends BillScreen {
+  const BorrowLendScreen({super.key})
+    : super._(mode: _BillFeatureMode.borrowLend);
+}
+
+class RentersScreen extends BillScreen {
+  const RentersScreen({super.key}) : super._(mode: _BillFeatureMode.renters);
 }
 
 class _BillScreenState extends State<BillScreen> {
@@ -210,14 +248,76 @@ class _BillScreenState extends State<BillScreen> {
   List<Bill> _bills = [];
   bool _loading = true;
 
-  static bool _isReceivable(Bill b) => b.type == _receivableType;
+  static bool _isLend(Bill b) =>
+      b.type == _lendType || b.type == _legacyReceivableType;
   static bool _isRenter(Bill b) => b.type == _renterType;
-  // Both receivables and renter income are money coming *in* to the user
-  // (received rather than paid): they share the "Receive"/income wording,
-  // direction, and colour. They differ only in the up-front posting — a
-  // receivable posts an outflow when added (money lent out), renter income
-  // posts nothing until it's actually received.
-  static bool _isIncoming(Bill b) => _isReceivable(b) || _isRenter(b);
+  static bool _isBorrow(Bill b) => b.type == _borrowType;
+  static bool _isBorrowLend(Bill b) => _isBorrow(b) || _isLend(b);
+  static bool _settlementPostsIncome(Bill b) => _isLend(b) || _isRenter(b);
+  static bool _hasUpfrontCashEvent(Bill b) => _isBorrowLend(b);
+  static bool _isRenterRecord(PaymentRecord r) => r.type == _renterType;
+  static bool _isBorrowLendRecord(PaymentRecord r) =>
+      r.type == _borrowType ||
+      r.type == _lendType ||
+      r.type == _legacyReceivableType;
+  static bool _recordSettlementPostsIncome(PaymentRecord r) =>
+      r.type == _lendType ||
+      r.type == _legacyReceivableType ||
+      r.type == _renterType;
+
+  bool get _borrowLendMode => widget._mode == _BillFeatureMode.borrowLend;
+  bool get _rentersMode => widget._mode == _BillFeatureMode.renters;
+
+  bool _belongsInThisFeature(Bill b) {
+    if (_rentersMode) return _isRenter(b);
+    if (_borrowLendMode) return _isBorrowLend(b);
+    return !_isBorrowLend(b) && !_isRenter(b);
+  }
+
+  List<String> get _availableTypes => _rentersMode
+      ? _renterTypes
+      : (_borrowLendMode ? _borrowLendTypes : _billTypes);
+
+  String get _screenTitle => _rentersMode
+      ? 'Home Renters Management'
+      : (_borrowLendMode ? 'Borrow / Lend Management' : 'Bill Reminders');
+
+  String get _emptyTitle => _rentersMode
+      ? 'No renters yet'
+      : (_borrowLendMode ? 'No borrow/lend entries' : 'No bills');
+
+  String get _emptySubtitle => _rentersMode
+      ? 'Add renters and track rent receivable each month.'
+      : (_borrowLendMode
+            ? 'Track money borrowed and lent.'
+            : 'Add bills to get reminders before they are due.');
+
+  IconData get _emptyIcon => _rentersMode
+      ? Icons.home_work_rounded
+      : (_borrowLendMode ? Icons.swap_horiz_rounded : Icons.receipt_long);
+
+  String _reminderTitle(Bill b) => _isRenter(b)
+      ? 'Rent due: ${b.name}'
+      : _isLend(b)
+      ? 'Amount due: ${b.name}'
+      : _isBorrow(b)
+      ? 'Repayment due: ${b.name}'
+      : 'Bill due: ${b.name}';
+
+  String _reminderBody(Bill b) => _isRenter(b)
+      ? 'Monthly rent is due to be received today.'
+      : _isLend(b)
+      ? 'Your lent amount is due to be received today.'
+      : _isBorrow(b)
+      ? 'Your borrowed amount is due to be repaid today.'
+      : 'Your ${b.type ?? 'bill'} is due today.';
+
+  String _settledLabel(Bill b, {required bool partial}) {
+    if (_isRenter(b)) return partial ? 'Partially received' : 'Rent received';
+    if (_isLend(b)) return partial ? 'Partially received' : 'Received';
+    if (_isBorrow(b)) return partial ? 'Partially repaid' : 'Repaid';
+    return partial ? 'Partially paid' : 'Paid';
+  }
 
   @override
   void initState() {
@@ -235,12 +335,13 @@ class _BillScreenState extends State<BillScreen> {
   /// internal reload — running `_expenses.load()` again here would just
   /// repeat the same four table scans per tap (and grow with expense count).
   Future<void> _reloadBills() async {
-    _bills = await _dao.all(orderBy: 'dueDate');
+    final allBills = await _dao.all(orderBy: 'dueDate');
+    _bills = allBills.where(_belongsInThisFeature).toList();
     if (!mounted) return;
     setState(() => _loading = false);
   }
 
-  // Finds an existing category by name+type or creates it, so bill/receivable
+  // Finds an existing category by name+type or creates it, so bill/borrow/lend
   // expenses land in a sensible category without asking the user each time.
   Future<String?> _categoryIdFor(String name, String type) async {
     final existing = _expenses.categories
@@ -252,21 +353,33 @@ class _BillScreenState extends State<BillScreen> {
     return c.id;
   }
 
-  /// Posts the up-front outflow Expense for an Amount Receivable (the money
-  /// has already been handed out) and returns its id — used when a receivable
-  /// is created and again each time a repeating one starts a new cycle.
-  Future<String> _postReceivableOutflow(Bill b) async {
-    final catId = await _categoryIdFor(_receivableType, 'expense');
+  /// Posts the up-front Expense Tracker row for Borrow/Lend entries and
+  /// returns its id. Lend starts as money out; Borrow starts as money in.
+  Future<String> _postBorrowLendUpfront(Bill b) async {
+    final type = _isBorrow(b) ? 'income' : 'expense';
+    final catId = await _categoryIdFor(
+      _isBorrow(b) ? _borrowType : _lendType,
+      type,
+    );
     final e = Expense(
       amount: b.amount,
-      type: 'expense',
+      type: type,
       categoryId: catId,
       walletId: b.walletId,
-      note: 'Lent to ${b.name}',
+      note: _expenseNote(
+        _isBorrow(b) ? 'Borrowed from ${b.name}' : 'Lent to ${b.name}',
+        b.note,
+      ),
       date: DateTime.now().millisecondsSinceEpoch,
     );
     await _expenses.addExpense(e);
     return e.id;
+  }
+
+  String _expenseNote(String action, String? note) {
+    final clean = note?.trim();
+    if (clean == null || clean.isEmpty) return action;
+    return '$action • $clean';
   }
 
   @override
@@ -274,11 +387,13 @@ class _BillScreenState extends State<BillScreen> {
     final cur = context.watch<SettingsProvider>().currency;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Bill Reminders'),
+        title: Text(_screenTitle),
         actions: [
           IconButton(
             icon: const Icon(Icons.history),
-            tooltip: 'Payment history',
+            tooltip: _rentersMode
+                ? 'Rent received history'
+                : (_borrowLendMode ? 'Settlement history' : 'Payment history'),
             onPressed: _showHistory,
           ),
         ],
@@ -287,7 +402,9 @@ class _BillScreenState extends State<BillScreen> {
         onPressed: () => _edit(
           Bill(
             name: '',
+            type: _availableTypes.first,
             dueDate: DateTime.now().millisecondsSinceEpoch,
+            repeatEvery: _rentersMode ? 'monthly' : null,
             walletId: _expenses.wallets.firstOrNull?.id,
           ),
         ),
@@ -296,10 +413,10 @@ class _BillScreenState extends State<BillScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _bills.isEmpty
-          ? const EmptyState(
-              icon: Icons.receipt_long,
-              title: 'No bills',
-              subtitle: 'Add bills to get reminders before they are due.',
+          ? EmptyState(
+              icon: _emptyIcon,
+              title: _emptyTitle,
+              subtitle: _emptySubtitle,
             )
           : ListView(
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 96),
@@ -332,8 +449,8 @@ class _BillScreenState extends State<BillScreen> {
       byType.putIfAbsent(b.type ?? 'Other', () => []).add(b);
     }
     final order = [
-      ..._billTypes,
-      ...byType.keys.where((t) => !_billTypes.contains(t)),
+      ..._availableTypes,
+      ...byType.keys.where((t) => !_availableTypes.contains(t)),
     ];
     return [
       for (final t in order)
@@ -344,8 +461,8 @@ class _BillScreenState extends State<BillScreen> {
   Widget _billTile(BuildContext context, String cur, Bill b) {
     final due = DateTime.fromMillisecondsSinceEpoch(b.dueDate);
     final overdue = !b.paid && due.isBefore(DateTime.now());
-    final udhar = _isIncoming(b);
-    final settledColor = udhar ? Colors.blue : Colors.green;
+    final postsIncome = _settlementPostsIncome(b);
+    final settledColor = postsIncome ? Colors.blue : Colors.green;
     final leadColor = b.paid
         ? settledColor
         : (overdue ? Colors.red : Colors.orange);
@@ -361,12 +478,10 @@ class _BillScreenState extends State<BillScreen> {
       confirmDismiss: (_) => _confirmDelete(b),
       onDismissed: (_) async {
         await NotificationService.instance.cancel(b.notifId);
-        // An Amount Receivable that's deleted before being
-        // received is being written off — reverse the outflow
-        // expense it posted when added, so the wallet balance
-        // isn't left permanently down for money never really
-        // lent out. Once received, the bill's expenseId is
-        // left untouched and both entries stay as history.
+        // A pending Borrow/Lend entry deleted before settlement is being
+        // cancelled — reverse the cash movement posted when it was added.
+        // Once settled, the entry's expenseId is left untouched and both
+        // entries stay as history.
         if (!b.paid && b.expenseId != null) {
           final e = _expenses.expenses
               .where((e) => e.id == b.expenseId)
@@ -387,7 +502,7 @@ class _BillScreenState extends State<BillScreen> {
             backgroundColor: leadColor.withValues(alpha: 0.15),
             child: Icon(
               b.paid
-                  ? (udhar ? Icons.call_received : Icons.check)
+                  ? (postsIncome ? Icons.call_received : Icons.check)
                   : Icons.notifications_active_outlined,
               color: leadColor,
             ),
@@ -395,8 +510,11 @@ class _BillScreenState extends State<BillScreen> {
         ),
         title: Text(b.name),
         subtitle: Text(
-          '${b.type ?? ''} • ${Fmt.date(due)} (${Fmt.relativeDays(due)})'
-          '${b.repeatEvery != null ? ' • ${b.repeatEvery}' : ''}',
+          [
+            '${b.type ?? ''} • ${Fmt.date(due)} (${Fmt.relativeDays(due)})',
+            if (b.repeatEvery != null) b.repeatEvery,
+            if ((b.note ?? '').isNotEmpty) b.note,
+          ].join(' • '),
           style: TextStyle(color: overdue ? Colors.red : null),
         ),
         trailing: Column(
@@ -409,8 +527,14 @@ class _BillScreenState extends State<BillScreen> {
             ),
             Text(
               b.paid
-                  ? (udhar ? 'Received' : 'Paid')
-                  : (udhar ? 'Mark received' : 'Mark paid'),
+                  ? _settledLabel(b, partial: false)
+                  : (_isRenter(b)
+                        ? 'Mark received'
+                        : _isLend(b)
+                        ? 'Mark received'
+                        : _isBorrow(b)
+                        ? 'Mark repaid'
+                        : 'Mark paid'),
               style: TextStyle(
                 fontSize: 11,
                 color: Theme.of(context).colorScheme.primary,
@@ -425,101 +549,107 @@ class _BillScreenState extends State<BillScreen> {
   }
 
   Future<void> _togglePaid(Bill b) async {
-    final udhar = _isIncoming(b);
     // Confirm before changing state — a tap is easy to trigger accidentally.
     final settling = !b.paid; // are we marking it paid/received (vs unmarking)?
     final title = settling
-        ? (udhar ? 'Mark as received?' : 'Mark as paid?')
-        : (udhar ? 'Mark as not received?' : 'Mark as unpaid?');
+        ? (_isRenter(b)
+              ? 'Mark rent as received?'
+              : _isLend(b)
+              ? 'Mark as received?'
+              : _isBorrow(b)
+              ? 'Mark as repaid?'
+              : 'Mark as paid?')
+        : (_isRenter(b)
+              ? 'Mark rent as not received?'
+              : _isLend(b)
+              ? 'Mark as not received?'
+              : _isBorrow(b)
+              ? 'Mark as not repaid?'
+              : 'Mark as unpaid?');
     final body = settling
         ? (b.repeatEvery != null
               ? '"${b.name}" will be logged and moved to its next ${b.repeatEvery} due date.'
-              : (udhar
+              : (_isRenter(b)
+                    ? 'Log that you received rent from "${b.name}"?'
+                    : _isLend(b)
                     ? 'Log that you received "${b.name}"?'
+                    : _isBorrow(b)
+                    ? 'Log that you repaid "${b.name}"?'
                     : 'Log "${b.name}" as paid?'))
         : 'This will move "${b.name}" back to unpaid, reversing what it posted to the Expense Tracker. The history entry stays.';
-    final ok = await showDialog<bool>(
+    final action = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(title),
         content: Text(body),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
+            onPressed: () => Navigator.pop(ctx),
             child: const Text('Cancel'),
           ),
+          if (settling)
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'partial'),
+              child: Text(_settledLabel(b, partial: true)),
+            ),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
+            onPressed: () => Navigator.pop(ctx, settling ? 'full' : 'undo'),
             child: Text(
-              settling ? (udhar ? 'Received' : 'Mark paid') : 'Confirm',
+              settling ? _settledLabel(b, partial: false) : 'Confirm',
             ),
           ),
         ],
       ),
     );
-    if (ok != true) return;
-
-    if (settling) {
-      // Post the cash event to the Expense Tracker first, so the payment
-      // record can carry a reference to it. A regular bill posts an outflow
-      // expense only now (it wasn't paid before); a receivable posts an
-      // income (the money lent out already left the wallet when it was
-      // added — see _edit's onSave).
-      final catName = _isReceivable(b)
-          ? _receivableType
-          : _isRenter(b)
-          ? _renterType
-          : 'Bills';
-      final catId = await _categoryIdFor(
-        catName,
-        udhar ? 'income' : 'expense',
-      );
-      String? expenseId;
-      if (b.amount > 0) {
-        final e = Expense(
-          amount: b.amount,
-          type: udhar ? 'income' : 'expense',
-          categoryId: catId,
-          walletId: b.walletId,
-          note: udhar ? 'Received from ${b.name}' : b.name,
-          date: DateTime.now().millisecondsSinceEpoch,
-        );
-        await _expenses.addExpense(e);
-        expenseId = e.id;
-      }
-      // Log the payment/receipt before mutating the bill so history is captured
-      // regardless of what happens to the bill's state afterwards.
-      await _payments.upsert(
-        PaymentRecord(
-          billId: b.id,
-          name: b.name,
-          type: b.type,
-          amount: b.amount,
-          paidAt: DateTime.now().millisecondsSinceEpoch,
-          expenseId: expenseId,
-        ),
-      );
-    } else {
-      // Un-marking: the user is saying the settlement didn't happen, so the
-      // Expense/income it posted (and its wallet effect) must be reversed —
-      // otherwise re-marking it paid later would double-count. The history
-      // row itself stays (as the dialog promises); only its link to the
-      // now-deleted expense is cleared.
-      final records = await _payments.all(orderBy: 'paidAt DESC');
-      final last = records
-          .where((r) => r.billId == b.id && r.expenseId != null)
-          .firstOrNull;
-      if (last != null) {
-        final e = _expenses.expenses
-            .where((e) => e.id == last.expenseId)
-            .firstOrNull;
-        if (e != null) await _expenses.deleteExpense(e);
-        last.expenseId = null;
-        await _payments.upsert(last);
-      }
+    if (action == null) return;
+    if (action == 'partial') {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      if (!mounted) return;
+      await _recordPartialSettlement(b);
+      return;
     }
 
-    if (settling && b.repeatEvery != null) {
+    if (settling) {
+      await _markFullySettled(b);
+      return;
+    }
+
+    // Un-marking: the user is saying the settlement didn't happen, so the
+    // Expense/income it posted (and its wallet effect) must be reversed —
+    // otherwise re-marking it paid later would double-count. The history
+    // row itself stays (as the dialog promises); only its link to the
+    // now-deleted expense is cleared.
+    final records = await _payments.all(orderBy: 'paidAt DESC');
+    final last = records
+        .where((r) => r.billId == b.id && r.expenseId != null)
+        .firstOrNull;
+    if (last != null) {
+      final e = _expenses.expenses
+          .where((e) => e.id == last.expenseId)
+          .firstOrNull;
+      if (e != null) await _expenses.deleteExpense(e);
+      last.expenseId = null;
+      await _payments.upsert(last);
+    }
+
+    b.paid = false;
+    await NotificationService.instance.cancel(b.notifId);
+    final due = DateTime.fromMillisecondsSinceEpoch(b.dueDate);
+    final when = DateTime(due.year, due.month, due.day, 9);
+    b.notifId = await NotificationService.instance.schedule(
+      title: _reminderTitle(b),
+      body: _reminderBody(b),
+      when: when,
+      idSeed: b.id,
+    );
+    await _dao.upsert(b);
+    _reloadBills();
+  }
+
+  Future<void> _markFullySettled(Bill b) async {
+    await _recordSettlement(b, b.amount);
+
+    if (b.repeatEvery != null) {
       // Marking a repeating bill paid advances it to the next occurrence and
       // reschedules the reminder, so it keeps recurring instead of staying paid.
       final next = _nextDueDate(
@@ -529,43 +659,141 @@ class _BillScreenState extends State<BillScreen> {
       b
         ..dueDate = next.millisecondsSinceEpoch
         ..paid = false;
-      // The settled cycle's outflow is history now. A repeating receivable's
-      // next cycle is a fresh loan: post its outflow (as creating the bill
-      // did) so each cycle's books balance, and repoint expenseId so
-      // deleting the bill mid-cycle writes off *this* cycle's loan instead
-      // of reversing the already-settled previous one.
-      if (_isReceivable(b)) {
-        b.expenseId =
-            b.amount > 0 ? await _postReceivableOutflow(b) : null;
+      // The settled cycle's upfront cash movement is history now. A repeating
+      // Borrow/Lend entry starts a fresh cycle, so post the new upfront row
+      // and repoint expenseId for possible mid-cycle deletion.
+      if (_hasUpfrontCashEvent(b)) {
+        b.expenseId = b.amount > 0 ? await _postBorrowLendUpfront(b) : null;
       }
       await NotificationService.instance.cancel(b.notifId);
       final when = DateTime(next.year, next.month, next.day, 9);
       b.notifId = await NotificationService.instance.schedule(
-        title: 'Bill due: ${b.name}',
-        body: 'Your ${b.type ?? 'bill'} is due today.',
+        title: _reminderTitle(b),
+        body: _reminderBody(b),
         when: when,
         idSeed: b.id,
       );
     } else {
-      b.paid = !b.paid;
+      b.paid = true;
       await NotificationService.instance.cancel(b.notifId);
-      if (b.paid) {
-        // A settled non-repeating bill must not keep firing its reminder.
-        b.notifId = null;
-      } else {
-        // Re-opened: reschedule the reminder for its due date at 9am.
-        final due = DateTime.fromMillisecondsSinceEpoch(b.dueDate);
-        final when = DateTime(due.year, due.month, due.day, 9);
-        b.notifId = await NotificationService.instance.schedule(
-          title: 'Bill due: ${b.name}',
-          body: 'Your ${b.type ?? 'bill'} is due today.',
-          when: when,
-          idSeed: b.id,
-        );
-      }
+      // A settled non-repeating bill must not keep firing its reminder.
+      b.notifId = null;
     }
     await _dao.upsert(b);
     _reloadBills();
+  }
+
+  Future<void> _recordPartialSettlement(Bill b) async {
+    final amount = await _promptPartialAmount(b);
+    if (amount == null) return;
+    if (amount >= b.amount) {
+      await _markFullySettled(b);
+      return;
+    }
+    await _recordSettlement(b, amount, partial: true);
+    b.amount -= amount;
+    await _dao.upsert(b);
+    _reloadBills();
+  }
+
+  Future<double?> _promptPartialAmount(Bill b) {
+    final cur = context.read<SettingsProvider>().currency;
+    final controller = TextEditingController();
+    String? error;
+    return showDialog<double>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(_settledLabel(b, partial: true)),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: 'Amount',
+              helperText: 'Remaining ${Fmt.money(b.amount, cur)}',
+              errorText: error,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final value = double.tryParse(controller.text.trim());
+                if (value == null || value <= 0) {
+                  setDialogState(
+                    () => error = 'Enter an amount greater than 0',
+                  );
+                  return;
+                }
+                Navigator.pop(ctx, value);
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    ).whenComplete(() {
+      Future<void>.delayed(
+        const Duration(milliseconds: 200),
+        controller.dispose,
+      );
+    });
+  }
+
+  Future<void> _recordSettlement(
+    Bill b,
+    double amount, {
+    bool partial = false,
+  }) async {
+    // Post the settlement cash event to the Expense Tracker first, so the
+    // history record can carry a reference to it.
+    final expenseType = _settlementPostsIncome(b) ? 'income' : 'expense';
+    final catName = _isLend(b)
+        ? _lendType
+        : _isRenter(b)
+        ? _renterType
+        : _isBorrow(b)
+        ? _borrowType
+        : 'Bills';
+    final catId = await _categoryIdFor(catName, expenseType);
+    String? expenseId;
+    if (amount > 0) {
+      final e = Expense(
+        amount: amount,
+        type: expenseType,
+        categoryId: catId,
+        walletId: b.walletId,
+        note: _expenseNote(
+          _isLend(b)
+              ? '${partial ? 'Partially received' : 'Received'} from ${b.name}'
+              : _isRenter(b)
+              ? '${partial ? 'Partially received rent' : 'Rent received'} from ${b.name}'
+              : _isBorrow(b)
+              ? '${partial ? 'Partially repaid' : 'Repaid'} to ${b.name}'
+              : '${partial ? 'Partially paid: ' : ''}${b.name}',
+          b.note,
+        ),
+        date: DateTime.now().millisecondsSinceEpoch,
+      );
+      await _expenses.addExpense(e);
+      expenseId = e.id;
+    }
+    // Log the payment/receipt before mutating the bill so history is captured
+    // regardless of what happens to the bill's state afterwards.
+    await _payments.upsert(
+      PaymentRecord(
+        billId: b.id,
+        name: b.name,
+        type: b.type,
+        amount: amount,
+        paidAt: DateTime.now().millisecondsSinceEpoch,
+        expenseId: expenseId,
+      ),
+    );
   }
 
   /// Confirmation popup for the swipe-to-delete gesture.
@@ -573,8 +801,10 @@ class _BillScreenState extends State<BillScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete reminder?'),
-        content: Text('Delete "${b.name}"? Its payment history will be kept.'),
+        title: Text(
+          'Delete ${_rentersMode || _borrowLendMode ? 'entry' : 'reminder'}?',
+        ),
+        content: Text('Delete "${b.name}"? Its history will be kept.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -599,7 +829,17 @@ class _BillScreenState extends State<BillScreen> {
   Future<void> _showHistory({Bill? bill}) async {
     final cur = context.read<SettingsProvider>().currency;
     var records = await _payments.all(orderBy: 'paidAt DESC');
-    records = records.where((r) => r.eventType == 'payment').toList();
+    records = records
+        .where(
+          (r) =>
+              r.eventType == 'payment' &&
+              (_rentersMode
+                  ? _isRenterRecord(r)
+                  : _borrowLendMode
+                  ? _isBorrowLendRecord(r)
+                  : !_isBorrowLendRecord(r) && !_isRenterRecord(r)),
+        )
+        .toList();
     if (bill != null) {
       records = records
           .where(
@@ -643,7 +883,11 @@ class _BillScreenState extends State<BillScreen> {
                         children: [
                           Text(
                             bill == null
-                                ? 'Payment history'
+                                ? (_rentersMode
+                                      ? 'Rent received history'
+                                      : _borrowLendMode
+                                      ? 'Settlement history'
+                                      : 'Payment history')
                                 : '${bill.name} — history',
                             style: const TextStyle(
                               fontSize: 18,
@@ -665,15 +909,17 @@ class _BillScreenState extends State<BillScreen> {
                     );
                   }
                   final p = records[i - 1];
-                  final udhar = p.type == _receivableType || p.type == _renterType;
+                  final postsIncome = _recordSettlementPostsIncome(p);
                   final when = DateTime.fromMillisecondsSinceEpoch(p.paidAt);
                   return ListTile(
                     leading: CircleAvatar(
-                      backgroundColor: (udhar ? Colors.blue : Colors.green)
-                          .withValues(alpha: 0.15),
+                      backgroundColor:
+                          (postsIncome ? Colors.blue : Colors.green).withValues(
+                            alpha: 0.15,
+                          ),
                       child: Icon(
-                        udhar ? Icons.call_received : Icons.check,
-                        color: udhar ? Colors.blue : Colors.green,
+                        postsIncome ? Icons.call_received : Icons.check,
+                        color: postsIncome ? Colors.blue : Colors.green,
                       ),
                     ),
                     title: Text(p.name),
@@ -691,8 +937,18 @@ class _BillScreenState extends State<BillScreen> {
 
   Future<void> _showAddedHistory({Bill? bill}) async {
     final cur = context.read<SettingsProvider>().currency;
-    var records = await _payments.all(orderBy: 'paidAt DESC');
-    records = records.where((r) => r.eventType == 'added').toList();
+    final allRecords = await _payments.all(orderBy: 'paidAt DESC');
+    var records = allRecords
+        .where(
+          (r) =>
+              r.eventType == 'added' &&
+              (_rentersMode
+                  ? _isRenterRecord(r)
+                  : _borrowLendMode
+                  ? _isBorrowLendRecord(r)
+                  : !_isBorrowLendRecord(r) && !_isRenterRecord(r)),
+        )
+        .toList();
     if (bill != null) {
       records = records
           .where(
@@ -702,7 +958,33 @@ class _BillScreenState extends State<BillScreen> {
           )
           .toList();
     }
-    final total = records.fold<double>(0, (sum, r) => sum + r.amount);
+    final entries = records.map(_AddedHistoryEntry.fromRecord).toList();
+    if (bill != null) {
+      final addedTotal = records.fold<double>(0, (sum, r) => sum + r.amount);
+      final paidTotal = bill.paid
+          ? 0
+          : allRecords
+                .where(
+                  (r) =>
+                      r.eventType == 'payment' &&
+                      (r.billId == bill.id ||
+                          r.name.toLowerCase() == bill.name.toLowerCase()),
+                )
+                .fold<double>(0, (sum, r) => sum + r.amount);
+      final missingFirstAmount = bill.amount + paidTotal - addedTotal;
+      if (missingFirstAmount > 0.009) {
+        entries.add(
+          _AddedHistoryEntry(
+            name: bill.name,
+            type: bill.type,
+            amount: missingFirstAmount,
+            dueDate: bill.dueDate,
+            inferredFirst: true,
+          ),
+        );
+      }
+    }
+    final total = entries.fold<double>(0, (sum, r) => sum + r.amount);
     if (!mounted) return;
     await showModalBottomSheet(
       context: context,
@@ -712,21 +994,21 @@ class _BillScreenState extends State<BillScreen> {
         expand: false,
         initialChildSize: 0.6,
         maxChildSize: 0.9,
-        builder: (_, controller) => records.isEmpty
+        builder: (_, controller) => entries.isEmpty
             ? Center(
                 child: Padding(
                   padding: const EdgeInsets.all(32),
                   child: Text(
                     bill == null
                         ? 'No added history logged yet.'
-                        : 'No bills added history for "${bill.name}" yet.',
+                        : 'No added history for "${bill.name}" yet.',
                   ),
                 ),
               )
             : ListView.builder(
                 controller: controller,
                 padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
-                itemCount: records.length + 1,
+                itemCount: entries.length + 1,
                 itemBuilder: (context, i) {
                   if (i == 0) {
                     return Padding(
@@ -736,7 +1018,11 @@ class _BillScreenState extends State<BillScreen> {
                         children: [
                           Text(
                             bill == null
-                                ? 'Bills added history'
+                                ? (_rentersMode
+                                      ? 'Renters added history'
+                                      : _borrowLendMode
+                                      ? 'Borrow/lend added history'
+                                      : 'Bills added history')
                                 : '${bill.name} — added history',
                             style: const TextStyle(
                               fontSize: 18,
@@ -747,8 +1033,8 @@ class _BillScreenState extends State<BillScreen> {
                             Padding(
                               padding: const EdgeInsets.only(top: 4),
                               child: Text(
-                                '${records.length} '
-                                '${records.length == 1 ? 'entry' : 'entries'}'
+                                '${entries.length} '
+                                '${entries.length == 1 ? 'entry' : 'entries'}'
                                 ' • Total ${Fmt.money(total, cur)}',
                                 style: Theme.of(context).textTheme.bodySmall,
                               ),
@@ -757,20 +1043,22 @@ class _BillScreenState extends State<BillScreen> {
                       ),
                     );
                   }
-                  final p = records[i - 1];
-                  final eventAt = DateTime.fromMillisecondsSinceEpoch(p.paidAt);
+                  final p = entries[i - 1];
                   final dueText = p.dueDate != null
                       ? ' • due ${Fmt.date(DateTime.fromMillisecondsSinceEpoch(p.dueDate!))}'
                       : '';
+                  final eventText = p.inferredFirst || p.eventAt == null
+                      ? 'First bill added'
+                      : Fmt.date(
+                          DateTime.fromMillisecondsSinceEpoch(p.eventAt!),
+                        );
                   return ListTile(
                     leading: CircleAvatar(
                       backgroundColor: Colors.orange.withValues(alpha: 0.15),
                       child: const Icon(Icons.add, color: Colors.orange),
                     ),
                     title: Text(p.name),
-                    subtitle: Text(
-                      '${p.type ?? ''} • ${Fmt.date(eventAt)}$dueText',
-                    ),
+                    subtitle: Text('${p.type ?? ''} • $eventText$dueText'),
                     trailing: Text(
                       Fmt.money(p.amount, cur),
                       style: const TextStyle(fontWeight: FontWeight.bold),
@@ -828,13 +1116,31 @@ class _BillScreenState extends State<BillScreen> {
         bill: bill,
         wallets: _expenses.wallets,
         existingBills: _bills,
+        availableTypes: _availableTypes,
+        allowCustomTypes: !_borrowLendMode && !_rentersMode,
+        featureTitle: _screenTitle,
+        itemNoun: _rentersMode || _borrowLendMode ? 'entry' : 'reminder',
+        historyLabel: _rentersMode
+            ? 'View rent received history'
+            : (_borrowLendMode
+                  ? 'View settlement history'
+                  : 'View payment history'),
+        addedHistoryLabel: _rentersMode
+            ? 'View rent added history'
+            : (_borrowLendMode
+                  ? 'View entries added history'
+                  : 'View bills added history'),
+        dateLabel: _rentersMode
+            ? 'Rent due'
+            : (_borrowLendMode ? 'Due to receive' : 'Due'),
         onViewHistory: isExisting ? () => _showHistory(bill: bill) : null,
-        onViewAddedHistory:
-            isExisting ? () => _showAddedHistory(bill: bill) : null,
-        onAddHistory: (billId, amount, dueDate) async {
+        onViewAddedHistory: isExisting
+            ? () => _showAddedHistory(bill: bill)
+            : null,
+        onAddHistory: (bill, amount, dueDate) async {
           await _payments.upsert(
             PaymentRecord(
-              billId: billId,
+              billId: bill.id,
               name: bill.name,
               type: bill.type,
               amount: amount,
@@ -845,16 +1151,17 @@ class _BillScreenState extends State<BillScreen> {
           );
         },
         onSave: (b) async {
-          // An Amount Receivable means money has already been handed over —
-          // its outflow expense is posted up front (not when it's later
-          // marked received). Keep that expense in sync with the bill across
-          // edits: post it for a new (or newly-receivable) entry, re-post it
-          // when the amount/wallet changes, and reverse it when the type
-          // stops being receivable. Once settled (paid) the posting belongs
-          // to history and is left alone. Regular bills post nothing here.
+          // Borrow/Lend entries post their first cash movement up front. Keep
+          // that linked Expense Tracker row in sync across edits; once settled
+          // it belongs to history and is left alone.
           if (!b.paid) {
-            final wants = _isReceivable(b) && b.amount > 0;
+            final wants = _hasUpfrontCashEvent(b) && b.amount > 0;
             var post = wants && b.expenseId == null;
+            final desiredUpfrontType = _isBorrow(b) ? 'income' : 'expense';
+            final desiredUpfrontNote = _expenseNote(
+              _isBorrow(b) ? 'Borrowed from ${b.name}' : 'Lent to ${b.name}',
+              b.note,
+            );
             if (b.expenseId != null) {
               final old = _expenses.expenses
                   .where((e) => e.id == b.expenseId)
@@ -866,13 +1173,15 @@ class _BillScreenState extends State<BillScreen> {
                 b.expenseId = null;
               } else if (!wants ||
                   old.amount != b.amount ||
-                  old.walletId != b.walletId) {
+                  old.walletId != b.walletId ||
+                  old.type != desiredUpfrontType ||
+                  old.note != desiredUpfrontNote) {
                 await _expenses.deleteExpense(old);
                 b.expenseId = null;
                 post = wants;
               }
             }
-            if (post) b.expenseId = await _postReceivableOutflow(b);
+            if (post) b.expenseId = await _postBorrowLendUpfront(b);
           }
 
           // (Re)schedule a reminder for the due date at 9am — but never for an
@@ -883,8 +1192,8 @@ class _BillScreenState extends State<BillScreen> {
             final due = DateTime.fromMillisecondsSinceEpoch(b.dueDate);
             final when = DateTime(due.year, due.month, due.day, 9);
             b.notifId = await NotificationService.instance.schedule(
-              title: 'Bill due: ${b.name}',
-              body: 'Your ${b.type ?? 'bill'} is due today.',
+              title: _reminderTitle(b),
+              body: _reminderBody(b),
               when: when,
               idSeed: b.id,
             );
@@ -900,6 +1209,13 @@ class _BillScreenState extends State<BillScreen> {
 class _BillSheet extends StatefulWidget {
   final Bill bill;
   final List<Wallet> wallets;
+  final List<String> availableTypes;
+  final bool allowCustomTypes;
+  final String featureTitle;
+  final String itemNoun;
+  final String historyLabel;
+  final String addedHistoryLabel;
+  final String dateLabel;
   // The screen's current bills, used to detect a duplicate name when creating
   // a new reminder so the user can merge into the existing entry instead.
   final List<Bill> existingBills;
@@ -908,12 +1224,19 @@ class _BillSheet extends StatefulWidget {
   final VoidCallback? onViewHistory;
   final VoidCallback? onViewAddedHistory;
   final Future<void> Function(Bill) onSave;
-  final Future<void> Function(String billId, double amount, int dueDate)?
-      onAddHistory;
+  final Future<void> Function(Bill bill, double amount, int dueDate)?
+  onAddHistory;
   const _BillSheet({
     required this.bill,
     required this.wallets,
     required this.existingBills,
+    required this.availableTypes,
+    required this.allowCustomTypes,
+    required this.featureTitle,
+    required this.itemNoun,
+    required this.historyLabel,
+    required this.addedHistoryLabel,
+    required this.dateLabel,
     this.onViewHistory,
     this.onViewAddedHistory,
     this.onAddHistory,
@@ -931,7 +1254,8 @@ class _BillSheetState extends State<_BillSheet> {
   late final _amount = TextEditingController(
     text: widget.bill.amount == 0 ? '' : '${widget.bill.amount}',
   );
-  late String _type = widget.bill.type ?? _billTypes.first;
+  late final _note = TextEditingController(text: widget.bill.note ?? '');
+  late String _type = widget.bill.type ?? widget.availableTypes.first;
   // The type dropdown is a FormField: `initialValue` only seeds it, so every
   // programmatic change to [_type] must be pushed into the field's own state
   // via this key (didChange) or the field keeps displaying its old value.
@@ -955,7 +1279,7 @@ class _BillSheetState extends State<_BillSheet> {
     final name = await _promptBillType(context, 'New bill type');
     if (name == null ||
         name.isEmpty ||
-        _billTypes.contains(name) ||
+        widget.availableTypes.contains(name) ||
         _customTypes.contains(name)) {
       return;
     }
@@ -1032,6 +1356,9 @@ class _BillSheetState extends State<_BillSheet> {
                       setState(() {
                         _customTypes = updated;
                         if (_type == t) _type = _billTypes.first;
+                        if (!widget.availableTypes.contains(_type)) {
+                          _type = widget.availableTypes.first;
+                        }
                       });
                       _typeField.currentState?.didChange(_type);
                     }
@@ -1056,7 +1383,7 @@ class _BillSheetState extends State<_BillSheet> {
       builder: (ctx) => AlertDialog(
         title: const Text('Name already exists'),
         content: Text(
-          '"${dup.name}" is already in your reminders '
+          '"${dup.name}" is already in your ${widget.featureTitle} '
           '(${dup.type ?? 'bill'} • ${Fmt.money(dup.amount, cur)} • '
           'due ${Fmt.date(due)}).\n\n'
           'Add this amount to the existing entry, or create a new one?',
@@ -1081,185 +1408,214 @@ class _BillSheetState extends State<_BillSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 16,
-        right: 16,
-        top: 8,
-        bottom: MediaQuery.viewInsetsOf(context).bottom + 16,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          GestureDetector(
-            onLongPress: _manageTypes,
-            child: DropdownButtonFormField<String>(
-              key: _typeField,
-              initialValue: _type,
-              decoration: const InputDecoration(
-                labelText: 'Type',
-                helperText: 'Long-press to manage custom types',
-              ),
-              items: [
-                ..._billTypes.map(
-                  (t) => DropdownMenuItem(value: t, child: Text(t)),
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.only(
+          left: 16,
+          right: 16,
+          top: 8,
+          bottom: MediaQuery.viewInsetsOf(context).bottom + 16,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            GestureDetector(
+              onLongPress: widget.allowCustomTypes ? _manageTypes : null,
+              child: DropdownButtonFormField<String>(
+                key: _typeField,
+                initialValue: _type,
+                decoration: InputDecoration(
+                  labelText: 'Type',
+                  helperText: widget.allowCustomTypes
+                      ? 'Long-press to manage custom types'
+                      : null,
                 ),
-                ..._customTypes.map(
-                  (t) => DropdownMenuItem(value: t, child: Text(t)),
-                ),
-                // A stored type the picker doesn't know — a custom type
-                // whose async load hasn't landed yet, or one deleted from
-                // the picker while bills still carry it — must still be an
-                // item: the bill legitimately keeps it, and the dropdown
-                // asserts that its value appears among its items.
-                if (!_billTypes.contains(_type) &&
-                    !_customTypes.contains(_type))
-                  DropdownMenuItem(value: _type, child: Text(_type)),
-                const DropdownMenuItem(
-                  value: _addCustomTypeValue,
-                  child: Row(
-                    children: [
-                      Icon(Icons.add, size: 18),
-                      SizedBox(width: 6),
-                      Text('Add custom type'),
-                    ],
+                items: [
+                  ...widget.availableTypes.map(
+                    (t) => DropdownMenuItem(value: t, child: Text(t)),
                   ),
-                ),
-              ],
-              onChanged: (v) {
-                if (v == _addCustomTypeValue) {
-                  // The sentinel row is a button, not a real choice — bounce
-                  // the field back to the current type and open the prompt.
-                  _typeField.currentState?.didChange(_type);
-                  _addCustomType();
-                  return;
-                }
-                setState(() => _type = v ?? _billTypes.first);
-              },
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _name,
-            decoration: const InputDecoration(labelText: 'Name'),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _amount,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Amount'),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(child: Text('Due: ${Fmt.date(_due)}')),
-              TextButton.icon(
-                icon: const Icon(Icons.calendar_today, size: 18),
-                label: const Text('Change'),
-                onPressed: () async {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: _due,
-                    firstDate: DateTime(2000),
-                    lastDate: DateTime(2100),
-                  );
-                  if (picked != null) setState(() => _due = picked);
-                },
-              ),
-            ],
-          ),
-          DropdownButtonFormField<String?>(
-            initialValue: _repeat,
-            decoration: const InputDecoration(labelText: 'Repeat'),
-            items: const [
-              DropdownMenuItem(value: null, child: Text('Does not repeat')),
-              DropdownMenuItem(value: 'monthly', child: Text('Monthly')),
-              DropdownMenuItem(value: 'yearly', child: Text('Yearly')),
-            ],
-            onChanged: (v) => setState(() => _repeat = v),
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String?>(
-            initialValue: _walletId,
-            decoration: const InputDecoration(labelText: 'Wallet'),
-            items: [
-              for (final w in widget.wallets)
-                DropdownMenuItem(value: w.id, child: Text(w.name)),
-            ],
-            onChanged: (v) => setState(() => _walletId = v),
-          ),
-          const SizedBox(height: 12),
-          if (widget.onViewHistory != null || widget.onViewAddedHistory != null) ...[
-            if (widget.onViewHistory != null) ...[
-              OutlinedButton.icon(
-                onPressed: widget.onViewHistory,
-                icon: const Icon(Icons.history, size: 18),
-                label: const Text('View payment history'),
-              ),
-              const SizedBox(height: 8),
-            ],
-            if (widget.onViewAddedHistory != null) ...[
-              OutlinedButton.icon(
-                onPressed: widget.onViewAddedHistory,
-                icon: const Icon(Icons.add, size: 18),
-                label: const Text('View bills added history'),
-              ),
-              const SizedBox(height: 8),
-            ],
-          ],
-          FilledButton(
-            onPressed: () async {
-              final name = _name.text.trim();
-              if (name.isEmpty) return;
-              // Creating (not editing) a reminder whose name matches an
-              // existing unpaid one: ask whether to add this amount into the
-              // existing entry or keep both as separate reminders. Settled
-              // bills are history and never merge targets.
-              final isNew = !widget.existingBills.any(
-                (b) => b.id == widget.bill.id,
-              );
-              if (isNew) {
-                final dup = widget.existingBills
-                    .where(
-                      (b) =>
-                          !b.paid &&
-                          b.name.toLowerCase() == name.toLowerCase(),
-                    )
-                    .firstOrNull;
-                if (dup != null) {
-                  final merged = await _resolveDuplicate(dup);
-                  if (merged == null) return; // cancelled — stay on the sheet
-                  if (merged) {
-                    final addedAmount = double.tryParse(_amount.text) ?? 0;
-                    dup.amount += addedAmount;
-                    await widget.onSave(dup);
-                    if (addedAmount > 0) {
-                      await widget.onAddHistory?.call(
-                        dup.id,
-                        addedAmount,
-                        dup.dueDate,
-                      );
-                    }
-                    if (context.mounted) Navigator.pop(context);
+                  if (widget.allowCustomTypes)
+                    ..._customTypes.map(
+                      (t) => DropdownMenuItem(value: t, child: Text(t)),
+                    ),
+                  // A stored type the picker doesn't know — a custom type
+                  // whose async load hasn't landed yet, or one deleted from
+                  // the picker while bills still carry it — must still be an
+                  // item: the bill legitimately keeps it, and the dropdown
+                  // asserts that its value appears among its items.
+                  if (!widget.availableTypes.contains(_type) &&
+                      !_customTypes.contains(_type))
+                    DropdownMenuItem(value: _type, child: Text(_type)),
+                  if (widget.allowCustomTypes)
+                    const DropdownMenuItem(
+                      value: _addCustomTypeValue,
+                      child: Row(
+                        children: [
+                          Icon(Icons.add, size: 18),
+                          SizedBox(width: 6),
+                          Text('Add custom type'),
+                        ],
+                      ),
+                    ),
+                ],
+                onChanged: (v) {
+                  if (v == _addCustomTypeValue) {
+                    // The sentinel row is a button, not a real choice — bounce
+                    // the field back to the current type and open the prompt.
+                    _typeField.currentState?.didChange(_type);
+                    _addCustomType();
                     return;
                   }
-                  // else fall through and create a separate new reminder
+                  setState(() => _type = v ?? widget.availableTypes.first);
+                },
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _name,
+              decoration: const InputDecoration(labelText: 'Name'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _amount,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(labelText: 'Amount'),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${_type == _borrowType ? 'Due to repay' : widget.dateLabel}: ${Fmt.date(_due)}',
+                  ),
+                ),
+                TextButton.icon(
+                  icon: const Icon(Icons.calendar_today, size: 18),
+                  label: const Text('Change'),
+                  onPressed: () async {
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: _due,
+                      firstDate: DateTime(2000),
+                      lastDate: DateTime(2100),
+                    );
+                    if (picked != null) setState(() => _due = picked);
+                  },
+                ),
+              ],
+            ),
+            DropdownButtonFormField<String?>(
+              initialValue: _repeat,
+              decoration: const InputDecoration(labelText: 'Repeat'),
+              items: const [
+                DropdownMenuItem(value: null, child: Text('Does not repeat')),
+                DropdownMenuItem(value: 'monthly', child: Text('Monthly')),
+                DropdownMenuItem(value: 'yearly', child: Text('Yearly')),
+              ],
+              onChanged: (v) => setState(() => _repeat = v),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String?>(
+              initialValue: _walletId,
+              decoration: const InputDecoration(labelText: 'Wallet'),
+              items: [
+                for (final w in widget.wallets)
+                  DropdownMenuItem(value: w.id, child: Text(w.name)),
+              ],
+              onChanged: (v) => setState(() => _walletId = v),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _note,
+              decoration: const InputDecoration(
+                labelText: 'Note (optional)',
+                prefixIcon: Icon(Icons.notes),
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (widget.onViewHistory != null ||
+                widget.onViewAddedHistory != null) ...[
+              if (widget.onViewHistory != null) ...[
+                OutlinedButton.icon(
+                  onPressed: widget.onViewHistory,
+                  icon: const Icon(Icons.history, size: 18),
+                  label: Text(widget.historyLabel),
+                ),
+                const SizedBox(height: 8),
+              ],
+              if (widget.onViewAddedHistory != null) ...[
+                OutlinedButton.icon(
+                  onPressed: widget.onViewAddedHistory,
+                  icon: const Icon(Icons.add, size: 18),
+                  label: Text(widget.addedHistoryLabel),
+                ),
+                const SizedBox(height: 8),
+              ],
+            ],
+            FilledButton(
+              onPressed: () async {
+                final name = _name.text.trim();
+                if (name.isEmpty) return;
+                // Creating (not editing) a reminder whose name matches an
+                // existing unpaid one: ask whether to add this amount into the
+                // existing entry or keep both as separate reminders. Settled
+                // bills are history and never merge targets.
+                final isNew = !widget.existingBills.any(
+                  (b) => b.id == widget.bill.id,
+                );
+                if (isNew) {
+                  final dup = widget.existingBills
+                      .where(
+                        (b) =>
+                            !b.paid &&
+                            b.name.toLowerCase() == name.toLowerCase(),
+                      )
+                      .firstOrNull;
+                  if (dup != null) {
+                    final merged = await _resolveDuplicate(dup);
+                    if (merged == null) return; // cancelled — stay on the sheet
+                    if (merged) {
+                      final addedAmount = double.tryParse(_amount.text) ?? 0;
+                      dup.amount += addedAmount;
+                      await widget.onSave(dup);
+                      if (addedAmount > 0) {
+                        await widget.onAddHistory?.call(
+                          dup,
+                          addedAmount,
+                          dup.dueDate,
+                        );
+                      }
+                      if (context.mounted) Navigator.pop(context);
+                      return;
+                    }
+                    // else fall through and create a separate new reminder
+                  }
                 }
-              }
-              widget.bill
-                ..name = name
-                ..type = _type
-                ..amount = double.tryParse(_amount.text) ?? 0
-                ..dueDate = _due.millisecondsSinceEpoch
-                ..repeatEvery = _repeat
-                ..walletId = _walletId;
-              await widget.onSave(widget.bill);
-              if (context.mounted) Navigator.pop(context);
-            },
-            child: const Text('Save'),
-          ),
-        ],
+                widget.bill
+                  ..name = name
+                  ..type = _type
+                  ..amount = double.tryParse(_amount.text) ?? 0
+                  ..dueDate = _due.millisecondsSinceEpoch
+                  ..repeatEvery = _repeat
+                  ..walletId = _walletId
+                  ..note = _note.text.trim();
+                await widget.onSave(widget.bill);
+                if (isNew && widget.bill.amount > 0) {
+                  await widget.onAddHistory?.call(
+                    widget.bill,
+                    widget.bill.amount,
+                    widget.bill.dueDate,
+                  );
+                }
+                if (context.mounted) Navigator.pop(context);
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -16,7 +16,7 @@ class AppDatabase {
   AppDatabase._();
   static final AppDatabase instance = AppDatabase._();
 
-  static const int _dbVersion = 8;
+  static const int _dbVersion = 9;
 
   Database? _db;
 
@@ -177,6 +177,20 @@ class AppDatabase {
       "ALTER TABLE bill_payment ADD COLUMN eventType TEXT NOT NULL DEFAULT 'payment'",
       'ALTER TABLE bill_payment ADD COLUMN dueDate INTEGER',
     ],
+    // v9: Borrow / Lend replaces the older Amount Receivable/Renter labels
+    // with clearer Borrow/Lend types and adds an optional note to bill-backed
+    // reminders, including Borrow/Lend entries.
+    9: [
+      'ALTER TABLE bill ADD COLUMN note TEXT',
+      '''UPDATE bill SET type = 'Lend'
+          WHERE type = 'Amount Receivable' ''',
+      '''UPDATE bill SET type = 'Lend'
+          WHERE type = 'Renter' ''',
+      '''UPDATE bill_payment SET type = 'Lend'
+          WHERE type = 'Amount Receivable' ''',
+      '''UPDATE bill_payment SET type = 'Lend'
+          WHERE type = 'Renter' ''',
+    ],
   };
 
   /// The complete schema at version 1.
@@ -286,6 +300,7 @@ class AppDatabase {
         paid INTEGER NOT NULL DEFAULT 0,
         notifId INTEGER,
         walletId TEXT,
+        note TEXT,
         expenseId TEXT
       )''',
     '''CREATE TABLE bill_payment(

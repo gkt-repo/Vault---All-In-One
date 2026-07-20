@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
+import 'package:in_app_update/in_app_update.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -47,8 +48,7 @@ class AllInOneApp extends StatefulWidget {
   State<AllInOneApp> createState() => _AllInOneAppState();
 }
 
-class _AllInOneAppState extends State<AllInOneApp>
-    with WidgetsBindingObserver {
+class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
   // Owned here (not in a provider `create`) so the lifecycle observer can lock
   // the session when the app is backgrounded.
   late final VaultSession _session;
@@ -65,6 +65,7 @@ class _AllInOneAppState extends State<AllInOneApp>
   Timer? _idleTimer;
   DateTime _lastInteraction = DateTime.now();
   int _idleMinutes = 0;
+  bool _playStoreUpdateCheckStarted = false;
 
   static const Duration _idleCheckInterval = Duration(seconds: 15);
 
@@ -74,6 +75,9 @@ class _AllInOneAppState extends State<AllInOneApp>
     _session = VaultSession();
     _session.addListener(_onSessionChanged);
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_checkForPlayStoreUpdate());
+    });
   }
 
   @override
@@ -116,6 +120,31 @@ class _AllInOneAppState extends State<AllInOneApp>
   }
 
   void _recordInteraction([_]) => _lastInteraction = DateTime.now();
+
+  Future<void> _checkForPlayStoreUpdate() async {
+    if (_playStoreUpdateCheckStarted || kIsWeb || !Platform.isAndroid) return;
+    _playStoreUpdateCheckStarted = true;
+    try {
+      final updateInfo = await InAppUpdate.checkForUpdate();
+      final updateAvailable =
+          updateInfo.updateAvailability == UpdateAvailability.updateAvailable ||
+          updateInfo.updateAvailability ==
+              UpdateAvailability.developerTriggeredUpdateInProgress;
+      if (!updateAvailable) return;
+      if (updateInfo.immediateUpdateAllowed) {
+        await InAppUpdate.performImmediateUpdate();
+      } else if (updateInfo.flexibleUpdateAllowed) {
+        final result = await InAppUpdate.startFlexibleUpdate();
+        if (result == AppUpdateResult.success) {
+          await InAppUpdate.completeFlexibleUpdate();
+        }
+      }
+    } catch (_) {
+      // Google Play in-app updates are unavailable in debug builds, sideloaded
+      // installs, and devices without Play Store support. Startup should remain
+      // unaffected in those cases.
+    }
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
