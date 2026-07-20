@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// App-wide, non-secret settings: theme mode and currency symbol.
@@ -9,6 +12,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 class SettingsProvider extends ChangeNotifier {
   static const _kTheme = 'settings.themeMode';
   static const _kCurrency = 'settings.currency';
+  static const _kScreenshotProtection = 'settings.screenshotProtection';
+  static const MethodChannel _screenChannel =
+      MethodChannel('com.gulshan.allinone/screen_security');
 
   final SharedPreferences _prefs;
 
@@ -43,5 +49,27 @@ class SettingsProvider extends ChangeNotifier {
   set currency(String value) {
     _prefs.setString(_kCurrency, value);
     notifyListeners();
+  }
+
+  bool get screenshotProtection => _prefs.getBool(_kScreenshotProtection) ?? true;
+  set screenshotProtection(bool value) {
+    _prefs.setBool(_kScreenshotProtection, value);
+    unawaited(_applyScreenshotProtection(value));
+    notifyListeners();
+  }
+
+  Future<void> initializeScreenshotProtection() async {
+    await _applyScreenshotProtection(screenshotProtection);
+  }
+
+  Future<void> _applyScreenshotProtection(bool enabled) async {
+    try {
+      await _screenChannel.invokeMethod<void>(
+        'setScreenshotProtection',
+        {'enabled': enabled},
+      );
+    } catch (_) {
+      // Ignore native-channel failures during startup before the engine is ready.
+    }
   }
 }

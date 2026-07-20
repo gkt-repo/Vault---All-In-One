@@ -97,8 +97,21 @@ class _PantryScreenState extends State<PantryScreen> {
                         child: const Icon(Icons.delete, color: Colors.white),
                       ),
                       onDismissed: (_) async {
+                        final messenger = ScaffoldMessenger.of(context);
                         await _dao.delete(i.id);
                         _load();
+                        messenger
+                          ..hideCurrentSnackBar()
+                          ..showSnackBar(SnackBar(
+                            content: Text('"${i.name}" deleted'),
+                            action: SnackBarAction(
+                              label: 'Undo',
+                              onPressed: () async {
+                                await _dao.upsert(i);
+                                _load();
+                              },
+                            ),
+                          ));
                       },
                       child: ListTile(
                         leading: CircleAvatar(

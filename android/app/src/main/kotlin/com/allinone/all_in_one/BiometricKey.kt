@@ -1,4 +1,4 @@
-package com.allinone.all_in_one
+package com.gulshan.allinone
 
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt

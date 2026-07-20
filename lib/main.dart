@@ -21,8 +21,10 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await _applyHighRefreshRate();
   final prefs = await SharedPreferences.getInstance();
+  final settings = SettingsProvider(prefs);
   unawaited(NotificationService.instance.init());
-  runApp(AllInOneApp(prefs: prefs));
+  runApp(AllInOneApp(prefs: prefs, settings: settings));
+  unawaited(settings.initializeScreenshotProtection());
 }
 
 /// Forces the display to its highest available refresh rate (e.g. 120 Hz) on
@@ -38,7 +40,8 @@ Future<void> _applyHighRefreshRate() async {
 
 class AllInOneApp extends StatefulWidget {
   final SharedPreferences prefs;
-  const AllInOneApp({super.key, required this.prefs});
+  final SettingsProvider settings;
+  const AllInOneApp({super.key, required this.prefs, required this.settings});
 
   @override
   State<AllInOneApp> createState() => _AllInOneAppState();
@@ -131,7 +134,7 @@ class _AllInOneAppState extends State<AllInOneApp>
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        ChangeNotifierProvider(create: (_) => SettingsProvider(widget.prefs)),
+        ChangeNotifierProvider.value(value: widget.settings),
         ChangeNotifierProvider<VaultSession>.value(value: _session),
         ChangeNotifierProvider(create: (_) => HomeOrderProvider(_session)),
         Provider(create: (_) => VaultManager(_session)),

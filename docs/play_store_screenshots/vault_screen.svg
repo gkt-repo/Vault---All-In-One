@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 1080 1920">
+  <rect width="1080" height="1920" fill="#0f172a"/>
+  <rect x="90" y="90" width="900" height="1740" rx="48" fill="#f8fafc"/>
+  <rect x="128" y="138" width="824" height="1644" rx="36" fill="#ffffff"/>
+  <rect x="160" y="180" width="760" height="104" rx="28" fill="#111827"/>
+  <text x="220" y="242" font-family="Segoe UI, Arial, sans-serif" font-size="42" font-weight="700" fill="#ffffff">Private Vault</text>
+  <rect x="160" y="330" width="760" height="84" rx="24" fill="#f1f5f9"/>
+  <circle cx="214" cy="372" r="18" fill="#64748b"/>
+  <text x="248" y="381" font-family="Segoe UI, Arial, sans-serif" font-size="28" fill="#64748b">Search this folder</text>
+  <rect x="180" y="460" width="720" height="110" rx="24" fill="#ffffff" stroke="#e2e8f0"/>
+  <rect x="208" y="486" width="54" height="54" rx="16" fill="#dbeafe"/>
+  <text x="220" y="522" font-family="Segoe UI, Arial, sans-serif" font-size="30" fill="#2563eb">📁</text>
+  <text x="286" y="512" font-family="Segoe UI, Arial, sans-serif" font-size="34" font-weight="700" fill="#0f172a">Documents</text>
+  <text x="286" y="548" font-family="Segoe UI, Arial, sans-serif" font-size="24" fill="#64748b">Folder • Encrypted</text>
+  <rect x="180" y="600" width="720" height="110" rx="24" fill="#ffffff" stroke="#e2e8f0"/>
+  <rect x="208" y="626" width="54" height="54" rx="16" fill="#dcfce7"/>
+  <text x="220" y="662" font-family="Segoe UI, Arial, sans-serif" font-size="30" fill="#16a34a">📄</text>
+  <text x="286" y="652" font-family="Segoe UI, Arial, sans-serif" font-size="34" font-weight="700" fill="#0f172a">Bank Passcode.pdf</text>
+  <text x="286" y="688" font-family="Segoe UI, Arial, sans-serif" font-size="24" fill="#64748b">Protected file</text>
+  <rect x="180" y="740" width="720" height="110" rx="24" fill="#ffffff" stroke="#e2e8f0"/>
+  <rect x="208" y="766" width="54" height="54" rx="16" fill="#fef3c7"/>
+  <text x="220" y="802" font-family="Segoe UI, Arial, sans-serif" font-size="30" fill="#d97706">🖼️</text>
+  <text x="286" y="792" font-family="Segoe UI, Arial, sans-serif" font-size="34" font-weight="700" fill="#0f172a">Secure Photos</text>
+  <text x="286" y="828" font-family="Segoe UI, Arial, sans-serif" font-size="24" fill="#64748b">Stored locally</text>
+  <circle cx="830" cy="1480" r="44" fill="#2563eb"/>
+  <text x="812" y="1494" font-family="Segoe UI, Arial, sans-serif" font-size="42" font-weight="700" fill="#ffffff">+</text>
+  <text x="214" y="1460" font-family="Segoe UI, Arial, sans-serif" font-size="32" font-weight="700" fill="#111827">PIN protected • encrypted • private</text>
+</svg>

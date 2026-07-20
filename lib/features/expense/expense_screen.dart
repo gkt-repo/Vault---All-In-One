@@ -66,7 +66,8 @@ class _ExpenseViewState extends State<_ExpenseView> {
             tooltip: 'Export CSV',
             icon: const Icon(Icons.ios_share_rounded),
             onPressed: () => PickerGuard.run(
-                () => Share.share(p.toCsv(), subject: 'Expenses export')),
+              () => Share.share(p.toCsv(), subject: 'Expenses export'),
+            ),
           ),
         ],
       ),
@@ -88,13 +89,19 @@ class _ExpenseViewState extends State<_ExpenseView> {
             ],
           ),
           const SizedBox(height: 8),
-          _summaryCard('Balance', income - expense, cur,
-              income - expense >= 0 ? Colors.blue : Colors.deepOrange,
-              full: true),
+          _summaryCard(
+            'Balance',
+            income - expense,
+            cur,
+            income - expense >= 0 ? Colors.blue : Colors.deepOrange,
+            full: true,
+          ),
           const SizedBox(height: 16),
           if (byCat.isNotEmpty) ...[
-            Text('Spending by category',
-                style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              'Spending by category',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 8),
             SizedBox(height: 180, child: _pie(byCat)),
             const SizedBox(height: 8),
@@ -104,10 +111,14 @@ class _ExpenseViewState extends State<_ExpenseView> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Transactions',
-                  style: Theme.of(context).textTheme.titleMedium),
-              Text('${filtered.length}',
-                  style: Theme.of(context).textTheme.bodySmall),
+              Text(
+                'Transactions',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              Text(
+                '${filtered.length}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ],
           ),
           const SizedBox(height: 8),
@@ -141,22 +152,29 @@ class _ExpenseViewState extends State<_ExpenseView> {
       children: [
         IconButton(
           icon: const Icon(Icons.chevron_left),
-          onPressed: () => setState(
-              () => _month = DateTime(_month.year, _month.month - 1)),
+          onPressed: () =>
+              setState(() => _month = DateTime(_month.year, _month.month - 1)),
         ),
-        Text(Fmt.monthLabel(_month),
-            style: Theme.of(context).textTheme.titleMedium),
+        Text(
+          Fmt.monthLabel(_month),
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
         IconButton(
           icon: const Icon(Icons.chevron_right),
-          onPressed: () => setState(
-              () => _month = DateTime(_month.year, _month.month + 1)),
+          onPressed: () =>
+              setState(() => _month = DateTime(_month.year, _month.month + 1)),
         ),
       ],
     );
   }
 
-  Widget _summaryCard(String label, double value, String cur, Color color,
-      {bool full = false}) {
+  Widget _summaryCard(
+    String label,
+    double value,
+    String cur,
+    Color color, {
+    bool full = false,
+  }) {
     final card = Card(
       color: color.withValues(alpha: 0.12),
       child: Padding(
@@ -164,15 +182,22 @@ class _ExpenseViewState extends State<_ExpenseView> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(label, style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+            Text(
+              label,
+              style: TextStyle(color: color, fontWeight: FontWeight.w600),
+            ),
             const SizedBox(height: 4),
-            Text(Fmt.money(value, cur),
-                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            Text(
+              Fmt.money(value, cur),
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+            ),
           ],
         ),
       ),
     );
-    return full ? SizedBox(width: double.infinity, child: card) : Expanded(child: card);
+    return full
+        ? SizedBox(width: double.infinity, child: card)
+        : Expanded(child: card);
   }
 
   Widget _pie(Map<String, double> byCat) {
@@ -183,24 +208,26 @@ class _ExpenseViewState extends State<_ExpenseView> {
       children: [
         Expanded(
           flex: 2,
-          child: PieChart(PieChartData(
-            sectionsSpace: 2,
-            centerSpaceRadius: 32,
-            sections: [
-              for (var i = 0; i < entries.length; i++)
-                PieChartSectionData(
-                  value: entries[i].value,
-                  color: colors[i % colors.length],
-                  title:
-                      '${(entries[i].value / total * 100).round()}%',
-                  radius: 46,
-                  titleStyle: const TextStyle(
+          child: PieChart(
+            PieChartData(
+              sectionsSpace: 2,
+              centerSpaceRadius: 32,
+              sections: [
+                for (var i = 0; i < entries.length; i++)
+                  PieChartSectionData(
+                    value: entries[i].value,
+                    color: colors[i % colors.length],
+                    title: '${(entries[i].value / total * 100).round()}%',
+                    radius: 46,
+                    titleStyle: const TextStyle(
                       fontSize: 11,
                       color: Colors.white,
-                      fontWeight: FontWeight.bold),
-                ),
-            ],
-          )),
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
         Expanded(
           flex: 2,
@@ -216,12 +243,17 @@ class _ExpenseViewState extends State<_ExpenseView> {
                       height: 10,
                       margin: const EdgeInsets.only(right: 6),
                       decoration: BoxDecoration(
-                          color: colors[i % colors.length],
-                          shape: BoxShape.circle),
+                        color: colors[i % colors.length],
+                        shape: BoxShape.circle,
+                      ),
                     ),
                     Expanded(
-                        child: Text(entries[i].key,
-                            maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      child: Text(
+                        entries[i].key,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                   ],
                 ),
             ],
@@ -231,42 +263,53 @@ class _ExpenseViewState extends State<_ExpenseView> {
     );
   }
 
-  List<Widget> _budgetRows(BuildContext context, ExpenseProvider p,
-      Map<String, double> byCat, String cur) {
+  List<Widget> _budgetRows(
+    BuildContext context,
+    ExpenseProvider p,
+    Map<String, double> byCat,
+    String cur,
+  ) {
     final rows = <Widget>[];
     for (final cat in p.categories.where((c) => c.type == 'expense')) {
       final budget = p.budgetFor(cat.id, _month);
       if (budget == null) continue;
       final spent = byCat[cat.name] ?? 0;
-      final ratio = budget.amount > 0 ? (spent / budget.amount).clamp(0, 1.5) : 0.0;
+      final ratio = budget.amount > 0
+          ? (spent / budget.amount).clamp(0, 1.5)
+          : 0.0;
       final over = spent > budget.amount;
-      rows.add(Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text('${cat.name} budget'),
-                Text('${Fmt.money(spent, cur)} / ${Fmt.money(budget.amount, cur)}',
+      rows.add(
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('${cat.name} budget'),
+                  Text(
+                    '${Fmt.money(spent, cur)} / ${Fmt.money(budget.amount, cur)}',
                     style: TextStyle(
-                        color: over ? Colors.red : null,
-                        fontWeight: FontWeight.w600)),
-              ],
-            ),
-            const SizedBox(height: 4),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: LinearProgressIndicator(
-                value: ratio.toDouble().clamp(0, 1),
-                minHeight: 6,
-                color: over ? Colors.red : Colors.green,
+                      color: over ? Colors.red : null,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
               ),
-            ),
-          ],
+              const SizedBox(height: 4),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: LinearProgressIndicator(
+                  value: ratio.toDouble().clamp(0, 1),
+                  minHeight: 6,
+                  color: over ? Colors.red : Colors.green,
+                ),
+              ),
+            ],
+          ),
         ),
-      ));
+      );
     }
     return rows;
   }
@@ -283,23 +326,47 @@ class _ExpenseViewState extends State<_ExpenseView> {
         color: Colors.red,
         child: const Icon(Icons.delete, color: Colors.white),
       ),
-      onDismissed: (_) => p.deleteExpense(e),
+      onDismissed: (_) {
+        p.deleteExpense(e);
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text('${isIncome ? 'Income' : 'Expense'} deleted'),
+              action: SnackBarAction(
+                label: 'Undo',
+                // addExpense is an upsert that re-applies the wallet
+                // balance change, so it restores the entry exactly.
+                onPressed: () => p.addExpense(e),
+              ),
+            ),
+          );
+      },
       child: ListTile(
         leading: CircleAvatar(
-          backgroundColor:
-              (isIncome ? Colors.green : Colors.red).withValues(alpha: 0.15),
-          child: Icon(isIncome ? Icons.south_west : Icons.north_east,
-              color: isIncome ? Colors.green : Colors.red, size: 18),
+          backgroundColor: (isIncome ? Colors.green : Colors.red).withValues(
+            alpha: 0.15,
+          ),
+          child: Icon(
+            isIncome ? Icons.south_west : Icons.north_east,
+            color: isIncome ? Colors.green : Colors.red,
+            size: 18,
+          ),
         ),
         title: Text(cat?.name ?? 'Uncategorized'),
-        subtitle: Text([
-          if ((e.note ?? '').isNotEmpty) e.note,
-          Fmt.date(e.dateTime),
-        ].join(' • ')),
-        trailing: Text('${isIncome ? '+' : '-'}${Fmt.money(e.amount, cur)}',
-            style: TextStyle(
-                color: isIncome ? Colors.green : Colors.red,
-                fontWeight: FontWeight.bold)),
+        subtitle: Text(
+          [
+            if ((e.note ?? '').isNotEmpty) e.note,
+            Fmt.date(e.dateTime),
+          ].join(' • '),
+        ),
+        trailing: Text(
+          '${isIncome ? '+' : '-'}${Fmt.money(e.amount, cur)}',
+          style: TextStyle(
+            color: isIncome ? Colors.green : Colors.red,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
       ),
     );
   }
@@ -328,12 +395,16 @@ class _ExpenseViewState extends State<_ExpenseView> {
             children: [
               Text('Wallets', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 8),
-              ...p.wallets.map((w) => ListTile(
-                    leading: const Icon(Icons.account_balance_wallet),
-                    title: Text(w.name),
-                    trailing: Text(Fmt.money(w.balance, cur),
-                        style: const TextStyle(fontWeight: FontWeight.bold)),
-                  )),
+              ...p.wallets.map(
+                (w) => ListTile(
+                  leading: const Icon(Icons.account_balance_wallet),
+                  title: Text(w.name),
+                  trailing: Text(
+                    Fmt.money(w.balance, cur),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
               const SizedBox(height: 8),
               FilledButton.icon(
                 onPressed: () async {
@@ -353,8 +424,11 @@ class _ExpenseViewState extends State<_ExpenseView> {
   }
 }
 
-Future<String?> _prompt(BuildContext context, String title,
-    {String initial = ''}) {
+Future<String?> _prompt(
+  BuildContext context,
+  String title, {
+  String initial = '',
+}) {
   final c = TextEditingController(text: initial);
   return showDialog<String>(
     context: context,
@@ -363,10 +437,13 @@ Future<String?> _prompt(BuildContext context, String title,
       content: TextField(controller: c, autofocus: true),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
         FilledButton(
-            onPressed: () => Navigator.pop(context, c.text.trim()),
-            child: const Text('Save')),
+          onPressed: () => Navigator.pop(context, c.text.trim()),
+          child: const Text('Save'),
+        ),
       ],
     ),
   ).whenComplete(c.dispose);
@@ -387,6 +464,11 @@ class _AddEntrySheetState extends State<_AddEntrySheet> {
   String? _categoryId;
   String? _walletId;
   DateTime _date = DateTime.now();
+  // The category dropdown is a FormField: `initialValue` only seeds it, so
+  // every programmatic change to [_categoryId] must be pushed into the
+  // field's own state via this key (didChange), or the field keeps showing —
+  // and asserting on — a value that may no longer be among its items.
+  final _categoryField = GlobalKey<FormFieldState<String>>();
 
   @override
   void initState() {
@@ -396,8 +478,103 @@ class _AddEntrySheetState extends State<_AddEntrySheet> {
   }
 
   void _syncCategory() {
-    final cats = widget.provider.categories.where((c) => c.type == _type).toList();
+    final cats = widget.provider.categories
+        .where((c) => c.type == _type)
+        .toList();
     _categoryId = cats.firstOrNull?.id;
+  }
+
+  /// Bottom sheet listing every category of [type]; long-press a user-created
+  /// one to delete it. Built-in defaults show a "can't be deleted" message
+  /// instead, since removing them would just have the app re-seed them.
+  Future<void> _manageCategories(
+    BuildContext context,
+    ExpenseProvider p,
+    String type,
+  ) async {
+    await showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => SafeArea(
+        child: ListenableBuilder(
+          listenable: p,
+          builder: (context, _) {
+            final cats = p.categories.where((c) => c.type == type).toList();
+            return ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              children: [
+                Text(
+                  'Manage categories',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Long-press a category to delete it.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 8),
+                for (final c in cats)
+                  ListTile(
+                    title: Text(c.name),
+                    trailing: c.isCustom
+                        ? null
+                        : const Icon(Icons.lock_outline, size: 18),
+                    onLongPress: () async {
+                      if (!c.isCustom) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              "Built-in categories can't be deleted",
+                            ),
+                          ),
+                        );
+                        return;
+                      }
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('Delete category?'),
+                          content: Text(
+                            'Delete "${c.name}"? Existing transactions keep their amounts but show as Uncategorized.',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('Cancel'),
+                            ),
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: Colors.red,
+                              ),
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('Delete'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (ok == true) {
+                        await p.deleteCategory(c);
+                        // The sheet (or the whole screen) may have been torn
+                        // down while the delete was in flight, e.g. by the
+                        // idle auto-lock popping every route.
+                        if (!mounted) return;
+                        // Rebuild unconditionally: the parent sheet reads
+                        // provider state without listening, so its dropdown
+                        // would otherwise keep offering the deleted category.
+                        setState(() {
+                          if (_categoryId == c.id) _syncCategory();
+                        });
+                        _categoryField.currentState?.didChange(_categoryId);
+                      }
+                    },
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
   }
 
   @override
@@ -421,10 +598,13 @@ class _AddEntrySheetState extends State<_AddEntrySheet> {
               ButtonSegment(value: 'income', label: Text('Income')),
             ],
             selected: {_type},
-            onSelectionChanged: (s) => setState(() {
-              _type = s.first;
-              _syncCategory();
-            }),
+            onSelectionChanged: (s) {
+              setState(() {
+                _type = s.first;
+                _syncCategory();
+              });
+              _categoryField.currentState?.didChange(_categoryId);
+            },
           ),
           const SizedBox(height: 12),
           TextField(
@@ -432,21 +612,30 @@ class _AddEntrySheetState extends State<_AddEntrySheet> {
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             autofocus: true,
             decoration: const InputDecoration(
-                labelText: 'Amount', prefixIcon: Icon(Icons.numbers)),
+              labelText: 'Amount',
+              prefixIcon: Icon(Icons.numbers),
+            ),
           ),
           const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
-                child: DropdownButtonFormField<String>(
-                  initialValue: _categoryId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Category'),
-                  items: [
-                    for (final c in cats)
-                      DropdownMenuItem(value: c.id, child: Text(c.name)),
-                  ],
-                  onChanged: (v) => setState(() => _categoryId = v),
+                child: GestureDetector(
+                  onLongPress: () => _manageCategories(context, p, _type),
+                  child: DropdownButtonFormField<String>(
+                    key: _categoryField,
+                    initialValue: _categoryId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Category',
+                      helperText: 'Long-press to manage categories',
+                    ),
+                    items: [
+                      for (final c in cats)
+                        DropdownMenuItem(value: c.id, child: Text(c.name)),
+                    ],
+                    onChanged: (v) => setState(() => _categoryId = v),
+                  ),
                 ),
               ),
               IconButton(
@@ -455,9 +644,13 @@ class _AddEntrySheetState extends State<_AddEntrySheet> {
                   final name = await _prompt(context, 'New category');
                   if (name != null && name.isNotEmpty) {
                     await p.addCategory(Category(name: name, type: _type));
-                    setState(() => _categoryId = p.categories
-                        .firstWhere((c) => c.name == name && c.type == _type)
-                        .id);
+                    if (!mounted) return;
+                    setState(
+                      () => _categoryId = p.categories
+                          .firstWhere((c) => c.name == name && c.type == _type)
+                          .id,
+                    );
+                    _categoryField.currentState?.didChange(_categoryId);
                   }
                 },
               ),
@@ -477,7 +670,9 @@ class _AddEntrySheetState extends State<_AddEntrySheet> {
           TextField(
             controller: _note,
             decoration: const InputDecoration(
-                labelText: 'Note (optional)', prefixIcon: Icon(Icons.notes)),
+              labelText: 'Note (optional)',
+              prefixIcon: Icon(Icons.notes),
+            ),
           ),
           const SizedBox(height: 12),
           Row(
@@ -503,14 +698,16 @@ class _AddEntrySheetState extends State<_AddEntrySheet> {
             onPressed: () async {
               final amount = double.tryParse(_amount.text) ?? 0;
               if (amount <= 0) return;
-              await p.addExpense(Expense(
-                amount: amount,
-                type: _type,
-                categoryId: _categoryId,
-                walletId: _walletId,
-                note: _note.text.trim(),
-                date: _date.millisecondsSinceEpoch,
-              ));
+              await p.addExpense(
+                Expense(
+                  amount: amount,
+                  type: _type,
+                  categoryId: _categoryId,
+                  walletId: _walletId,
+                  note: _note.text.trim(),
+                  date: _date.millisecondsSinceEpoch,
+                ),
+              );
               if (context.mounted) Navigator.pop(context);
             },
             child: const Text('Save'),
@@ -527,7 +724,8 @@ class _AddEntrySheetState extends State<_AddEntrySheet> {
                   await p.setBudget(_categoryId, amt, _date);
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Budget saved')));
+                      const SnackBar(content: Text('Budget saved')),
+                    );
                   }
                 }
               },

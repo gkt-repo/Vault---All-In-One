@@ -119,8 +119,22 @@ class _ClipboardScreenState extends State<ClipboardScreen> {
                                     color: Colors.white),
                               ),
                               onDismissed: (_) async {
+                                final messenger =
+                                    ScaffoldMessenger.of(context);
                                 await _dao.delete(c.id);
                                 _load();
+                                messenger
+                                  ..hideCurrentSnackBar()
+                                  ..showSnackBar(SnackBar(
+                                    content: const Text('Clip deleted'),
+                                    action: SnackBarAction(
+                                      label: 'Undo',
+                                      onPressed: () async {
+                                        await _dao.upsert(c);
+                                        _load();
+                                      },
+                                    ),
+                                  ));
                               },
                               child: ListTile(
                                 title: Text(c.text,

@@ -44,7 +44,7 @@ class PdfToolsScreen extends StatelessWidget {
       _Tool(
         icon: Icons.edit_note_rounded,
         title: 'Text Editor',
-        subtitle: 'Extract text, edit & export',
+        subtitle: 'Find & replace text, layout preserved',
         builder: () => const TextEditorScreen(),
       ),
     ];

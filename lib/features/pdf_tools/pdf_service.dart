@@ -1,11 +1,11 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/painting.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:pdf/pdf.dart' as pw_pdf;
-import 'package:pdf/widgets.dart' as pw;
 import 'package:pdf_manipulator/pdf_manipulator.dart';
 import 'package:pdf_manipulator/io.dart';
 
@@ -103,6 +103,471 @@ class PdfService {
     } finally {
       await doc.dispose();
     }
+  }
+
+  // ------------------------------------------------------------ find/replace
+
+  /// Per-page dimensions (in points), for laying out tap targets over a
+  /// rendered page image at any display size.
+  Future<List<PdfPageInfo>> pageInfos(File pdf, {String? password}) async {
+    final doc = await _engine.open(FileSource(pdf), password: password);
+    try {
+      return doc.pages;
+    } finally {
+      await doc.dispose();
+    }
+  }
+
+  /// The engine's `search()` treats the query as a regex — escape it so a
+  /// literal string (which may contain `.`, `(`, `$`, etc.) matches as-is.
+  static String _literalPattern(String s) => RegExp.escape(s);
+
+  /// Maps a [rect] in the PDF's raw (unrotated) page space to a box in the
+  /// page's *displayed* (upright, `/Rotate`-applied) space — same units as
+  /// [info]'s `width`/`height` (points), just measured from the upright
+  /// top-left corner, y-down. `rect` (from `search()`/`eraseRegions`/
+  /// `addImageStamp`) is always in raw content-stream space regardless of
+  /// the page's rotation; the rendered preview image is upright, so a
+  /// rotated page's boxes must be rotated to match or they land in the
+  /// wrong spot on screen — this is shared by the editor UI (for overlay
+  /// placement) and [replaceTextMatches] (for color sampling).
+  static ({double left, double top, double width, double height})
+      mapRectToUpright(PdfRect rect, PdfPageInfo info) {
+    final w = info.width, h = info.height;
+    // Raw box corners converted to a top-left-origin, y-down space the size
+    // of the *unrotated* page (still W x H) — just flipping Y.
+    final ux0 = rect.x;
+    final ux1 = rect.right;
+    final uy0 = h - rect.bottom; // top edge
+    final uy1 = h - rect.y; // bottom edge
+
+    late double left0, left1, top0, top1;
+    switch (info.rotation) {
+      case 90:
+        // 90° clockwise image rotation: (px, py) -> (H - py, px).
+        left0 = h - uy0;
+        left1 = h - uy1;
+        top0 = ux0;
+        top1 = ux1;
+        break;
+      case 180:
+        // 180°: (px, py) -> (W - px, H - py) — both axes mirror.
+        left0 = w - ux0;
+        left1 = w - ux1;
+        top0 = h - uy0;
+        top1 = h - uy1;
+        break;
+      case 270:
+        // 270° clockwise (= 90° CCW): (px, py) -> (py, W - px).
+        left0 = uy0;
+        left1 = uy1;
+        top0 = w - ux0;
+        top1 = w - ux1;
+        break;
+      default:
+        left0 = ux0;
+        left1 = ux1;
+        top0 = uy0;
+        top1 = uy1;
+    }
+
+    final left = left0 < left1 ? left0 : left1;
+    final right = left0 > left1 ? left0 : left1;
+    final top = top0 < top1 ? top0 : top1;
+    final bottom = top0 > top1 ? top0 : top1;
+    return (left: left, top: top, width: right - left, height: bottom - top);
+  }
+
+  /// Detects the individually-editable text runs on page [pageIndex] and
+  /// locates each one's exact on-page box — as fine-grained as a single
+  /// word where the PDF allows it, falling back to whatever wider chunk
+  /// (phrase/line) the PDF actually stores as one atomic unit.
+  ///
+  /// The engine's `search()` returns the bounding box of the *whole*
+  /// text-span/run a match falls inside, not just the matched substring —
+  /// so naively searching each word independently would often get back the
+  /// box of the entire line it sits in (wrong and, if trusted at face
+  /// value, replacing one word would erase and re-stamp the whole line).
+  /// Instead: every word on the page is searched individually, and
+  /// consecutive words on the same line whose searches land on the *same*
+  /// box are merged into one run — that shared box is the actual smallest
+  /// unit this particular PDF can edit without disturbing its neighbors,
+  /// whether that turns out to be one word or a whole run of them.
+  Future<List<SearchResult>> detectPageLines(File pdf, int pageIndex,
+      {String? password}) async {
+    final doc = await _engine.open(FileSource(pdf), password: password);
+    try {
+      final text = await doc.extract(
+        pages: PdfPages.single(pageIndex),
+        format: PdfExtractionFormat.text,
+      );
+      final lines = text
+          .split('\n')
+          .map((l) => l.trim())
+          .where((l) => l.isNotEmpty)
+          .toList();
+      final wordsByLine = [
+        for (final line in lines)
+          line.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList(),
+      ];
+
+      // Line-level box, used only as a fallback when a line's words can't
+      // all be individually located (rare: extraction/search text mismatch).
+      final hitsByLine = await _searchGrouped(doc, pageIndex, lines.toSet());
+      final lineSeen = <String, int>{};
+
+      // Word-level boxes, one hit list per distinct word, consumed in
+      // page reading order (same repeated-text disambiguation as lines).
+      final allWords = <String>{for (final ws in wordsByLine) ...ws};
+      final hitsByWord = await _searchGrouped(doc, pageIndex, allWords);
+      final wordSeen = <String, int>{};
+
+      final results = <SearchResult>[];
+      for (var li = 0; li < lines.length; li++) {
+        final line = lines[li];
+        final words = wordsByLine[li];
+
+        final lineHits = hitsByLine[line]!;
+        final lineI = lineSeen[line] ?? 0;
+        lineSeen[line] = lineI + 1;
+        final lineBox = lineI < lineHits.length ? lineHits[lineI] : null;
+
+        final wordBoxes = <SearchResult>[];
+        var allFound = true;
+        for (final w in words) {
+          final hits = hitsByWord[w]!;
+          final i = wordSeen[w] ?? 0;
+          wordSeen[w] = i + 1;
+          if (i >= hits.length) {
+            allFound = false;
+            continue;
+          }
+          wordBoxes.add(hits[i]);
+        }
+
+        if (!allFound || wordBoxes.isEmpty) {
+          // Couldn't locate every word — fall back to the whole line, if
+          // that itself was found.
+          if (lineBox != null) results.add(lineBox);
+          continue;
+        }
+
+        // Merge consecutive words whose search landed on the same box —
+        // that box is the true editable unit, not the single word.
+        var runStart = 0;
+        for (var i = 1; i <= wordBoxes.length; i++) {
+          final sameAsRunStart = i < wordBoxes.length &&
+              _sameBox(wordBoxes[i].rect, wordBoxes[runStart].rect);
+          if (sameAsRunStart) continue;
+          final runWords = words.sublist(runStart, i);
+          final box = wordBoxes[runStart];
+          results.add(SearchResult(
+            text: runWords.join(' '),
+            page: box.page,
+            rect: box.rect,
+          ));
+          runStart = i;
+        }
+      }
+      return results;
+    } finally {
+      await doc.dispose();
+    }
+  }
+
+  /// Locates every occurrence of each of [queries] on [pageIndex] and returns
+  /// the hits grouped per query, preserving the engine's (reading) order.
+  ///
+  /// All queries go into a single alternation regex, so the page is scanned
+  /// once instead of once per query — the document handle is pinned to one
+  /// engine lane, so N separate `search()` calls would run as N sequential
+  /// full-page scans (seconds on a text-heavy page, linear in word count).
+  /// Alternatives are ordered longest-first so a query that prefixes another
+  /// ('cat' / 'catalog') doesn't shadow the longer match at that position;
+  /// grouping works because [SearchResult.text] is the matched text, which
+  /// for a literal pattern is the query itself.
+  static Future<Map<String, List<SearchResult>>> _searchGrouped(
+    PdfDoc doc,
+    int pageIndex,
+    Set<String> queries,
+  ) async {
+    if (queries.isEmpty) return {};
+    final parts = queries.toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    final hits = await doc.search(
+      query: parts.map((q) => '(?:${_literalPattern(q)})').join('|'),
+      pages: PdfPages.single(pageIndex),
+    );
+    final grouped = <String, List<SearchResult>>{
+      for (final q in queries) q: [],
+    };
+    for (final h in hits) {
+      grouped[h.text]?.add(h);
+    }
+    return grouped;
+  }
+
+  static bool _sameBox(PdfRect a, PdfRect b) {
+    const eps = 0.5;
+    return (a.x - b.x).abs() < eps &&
+        (a.y - b.y).abs() < eps &&
+        (a.width - b.width).abs() < eps &&
+        (a.height - b.height).abs() < eps;
+  }
+
+  /// Replaces each of [matches] with [replacement], leaving the rest of the
+  /// page untouched: where the engine supports it (simple, single-byte
+  /// fonts), the matched glyphs are erased from the content stream; either
+  /// way, an opaque box in a font/background color sampled from the
+  /// rendered page is stamped over the same region with the new text, so
+  /// the old text is never visible in the result. This is a visual
+  /// approximation (a generic sans-serif is used — the original PDF's exact
+  /// embedded font is not reproduced) and, for composite/Type0 fonts (most
+  /// modern PDF producers), a cover rather than a true content-stream
+  /// deletion — don't rely on this for redacting sensitive data.
+  Future<File> replaceTextMatches(
+    File pdf,
+    List<SearchResult> matches,
+    String replacement, {
+    String? password,
+  }) async {
+    const renderScale = 3.0; // stamped-patch px per PDF point
+    // Sampling average bg/ink colors needs far less resolution than the
+    // stamped text patches do: rendering the sampling pass at 1.5x instead
+    // of 3x shrinks the page's raw RGBA buffer (which exists only to read a
+    // few small boxes out of) to a quarter of the size — ~9 MB instead of
+    // ~35 MB for an A4 page — and cuts the render time to match.
+    const sampleScale = 1.5;
+    final byPage = <int, List<SearchResult>>{};
+    for (final m in matches) {
+      byPage.putIfAbsent(m.page, () => []).add(m);
+    }
+
+    // Pass 1: render each affected page (before editing) and sample the
+    // background/foreground color under each match's box.
+    final colors = <SearchResult, (Color bg, Color fg)>{};
+    final doc = await _engine.open(FileSource(pdf), password: password);
+    try {
+      for (final entry in byPage.entries) {
+        final info = doc.pages[entry.key];
+        final rendered = await doc
+            .render(
+              pages: PdfPages.single(entry.key),
+              size: PdfRenderSize(
+                maxWidth: (info.effectiveWidth * sampleScale).round(),
+                maxHeight: (info.effectiveHeight * sampleScale).round(),
+              ),
+            )
+            .first;
+        final codec = await ui.instantiateImageCodec(rendered.data);
+        final frame = await codec.getNextFrame();
+        codec.dispose();
+        // Some PDFs don't paint an explicit page-background fill, so the
+        // renderer hands back transparent pixels there rather than opaque
+        // white. Reading such a pixel's RGB channels directly is unreliable
+        // (transparent pixels commonly carry RGB = 0,0,0), which was
+        // misread as "the background is black" — filling the whole
+        // replacement patch black, with black ink sampled as the
+        // foreground too, i.e. invisible black-on-black text. Compositing
+        // onto a known white backdrop first removes that ambiguity.
+        final image = await _compositeOnWhite(frame.image);
+        frame.image.dispose();
+        final byteData =
+            await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+        final rgba = byteData!.buffer.asUint8List();
+        final scaleX = image.width / info.effectiveWidth;
+        final scaleY = image.height / info.effectiveHeight;
+        for (final m in entry.value) {
+          final box = mapRectToUpright(m.rect, info);
+          final left = (box.left * scaleX).floor();
+          final right = ((box.left + box.width) * scaleX).ceil();
+          final top = (box.top * scaleY).floor();
+          final bottom = ((box.top + box.height) * scaleY).ceil();
+          colors[m] = _sampleColors(
+            rgba,
+            image.width,
+            image.height,
+            left,
+            top,
+            (right - left).clamp(1, image.width),
+            (bottom - top).clamp(1, image.height),
+          );
+        }
+        image.dispose();
+      }
+    } finally {
+      await doc.dispose();
+    }
+
+    // Pass 2: erase each matched region and stamp the replacement text.
+    final out = await _outFile('edited');
+    final sink = await FileSink.create(out);
+    final editor = await _engine.edit(FileSource(pdf), password: password);
+    try {
+      for (final entry in byPage.entries) {
+        final pageIndex = entry.key;
+        await _eraseBestEffort(
+            editor, pageIndex, [for (final m in entry.value) m.rect]);
+        for (final m in entry.value) {
+          final (bg, fg) = colors[m]!;
+          final widthPx = (m.rect.width * renderScale).clamp(8, 4000);
+          final heightPx = (m.rect.height * renderScale).clamp(8, 4000);
+          final png = await _renderTextPatch(
+            text: replacement,
+            widthPx: widthPx,
+            heightPx: heightPx,
+            bg: bg,
+            fg: fg,
+          );
+          await editor.addImageStamp(
+            pageIndex,
+            MemorySource(png),
+            rect: m.rect,
+          );
+        }
+      }
+      await editor.save(sink);
+    } finally {
+      await editor.dispose();
+      await sink.close();
+    }
+    return out;
+  }
+
+  /// Tries to truly erase [rects] from [page]'s content stream (glyph-level
+  /// removal). The engine only supports this for simple (single-byte)
+  /// fonts — most modern PDF producers (Word, LibreOffice, browser
+  /// print-to-PDF, …) embed composite/Type0 fonts even for plain text, so
+  /// this fails there and throws. In that case we don't propagate the
+  /// error: the caller always stamps an opaque, color-matched box over the
+  /// same region right after this, which visually replaces the old text
+  /// either way — this step is just a bonus when the font allows it, not a
+  /// dependency. Falls back to erasing one rect at a time so a mix of
+  /// erasable/non-erasable regions on the same page doesn't lose the ones
+  /// that *do* work.
+  Future<void> _eraseBestEffort(
+      PdfEditor editor, int page, List<PdfRect> rects) async {
+    try {
+      await editor.eraseRegions(page, rects);
+    } on PdfError {
+      for (final r in rects) {
+        try {
+          await editor.eraseRegions(page, [r]);
+        } on PdfError {
+          // Left to the opaque stamp to visually cover.
+        }
+      }
+    }
+  }
+
+  double _luminance(Color c) =>
+      0.299 * c.r * 255 + 0.587 * c.g * 255 + 0.114 * c.b * 255;
+
+  /// Samples the background color (mode of the box's corner pixels) and the
+  /// foreground/ink color (average of pixels that contrast against the
+  /// background) within the pixel box `[left, top, left+w, top+h)` of an
+  /// RGBA buffer of size `imgW x imgH`.
+  (Color bg, Color fg) _sampleColors(
+    Uint8List rgba,
+    int imgW,
+    int imgH,
+    int left,
+    int top,
+    int w,
+    int h,
+  ) {
+    Color at(int x, int y) {
+      final cx = x.clamp(0, imgW - 1);
+      final cy = y.clamp(0, imgH - 1);
+      final i = (cy * imgW + cx) * 4;
+      return Color.fromARGB(255, rgba[i], rgba[i + 1], rgba[i + 2]);
+    }
+
+    final corners = [
+      at(left, top),
+      at(left + w - 1, top),
+      at(left, top + h - 1),
+      at(left + w - 1, top + h - 1),
+    ];
+    final counts = <int, int>{};
+    for (final c in corners) {
+      counts[c.toARGB32()] = (counts[c.toARGB32()] ?? 0) + 1;
+    }
+    final bg =
+        Color(counts.entries.reduce((a, b) => a.value >= b.value ? a : b).key);
+    final bgLum = _luminance(bg);
+
+    var rSum = 0, gSum = 0, bSum = 0, n = 0;
+    for (var y = top; y < top + h; y++) {
+      for (var x = left; x < left + w; x++) {
+        final c = at(x, y);
+        if ((_luminance(c) - bgLum).abs() > 40) {
+          rSum += (c.r * 255).round();
+          gSum += (c.g * 255).round();
+          bSum += (c.b * 255).round();
+          n++;
+        }
+      }
+    }
+    final fg = n > 0
+        ? Color.fromARGB(255, (rSum / n).round(), (gSum / n).round(),
+            (bSum / n).round())
+        : (bgLum > 128 ? const Color(0xFF000000) : const Color(0xFFFFFFFF));
+    return (bg, fg);
+  }
+
+  /// Composites [image] over an opaque white backdrop of the same size, so
+  /// any transparent pixels (a page with no explicit background fill) read
+  /// as white rather than whatever their RGB channels happen to hold.
+  Future<ui.Image> _compositeOnWhite(ui.Image image) async {
+    final w = image.width.toDouble();
+    final h = image.height.toDouble();
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, w, h));
+    canvas.drawRect(
+        Rect.fromLTWH(0, 0, w, h), Paint()..color = const Color(0xFFFFFFFF));
+    canvas.drawImage(image, Offset.zero, Paint());
+    final picture = recorder.endRecording();
+    return picture.toImage(image.width, image.height);
+  }
+
+  /// Rasterizes [text] into a PNG of exactly `widthPx x heightPx`, filled
+  /// with [bg] and the text drawn in [fg], shrinking the font size to fit.
+  Future<Uint8List> _renderTextPatch({
+    required String text,
+    required num widthPx,
+    required num heightPx,
+    required Color bg,
+    required Color fg,
+  }) async {
+    final w = widthPx.toDouble();
+    final h = heightPx.toDouble();
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, w, h));
+    canvas.drawRect(Rect.fromLTWH(0, 0, w, h), Paint()..color = bg);
+
+    var fontSize = h * 0.8;
+    TextPainter tp;
+    while (true) {
+      tp = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(color: fg, fontSize: fontSize),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout(maxWidth: double.infinity);
+      if ((tp.width <= w && tp.height <= h) || fontSize <= 4) break;
+      fontSize -= 1;
+    }
+    final dy = ((h - tp.height) / 2).clamp(0, h);
+    tp.paint(canvas, Offset(0, dy.toDouble()));
+
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(w.ceil(), h.ceil());
+    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    return byteData!.buffer.asUint8List();
   }
 
   // ------------------------------------------------------------ page ops
@@ -273,40 +738,6 @@ class PdfService {
     } finally {
       await sink.close();
     }
-    return out;
-  }
-
-  // ---------------------------------------------------------------- text→pdf
-
-  /// Generate a new, plain PDF from [text] (uses the `pdf` package's MultiPage
-  /// for reliable pagination). Returns the output file.
-  Future<File> textToPdf(String text, {String? title}) async {
-    final doc = pw.Document(title: title);
-    doc.addPage(
-      pw.MultiPage(
-        pageFormat: pw_pdf.PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(40),
-        build: (context) => [
-          if (title != null && title.trim().isNotEmpty) ...[
-            pw.Header(level: 0, text: title),
-            pw.SizedBox(height: 8),
-          ],
-          pw.Paragraph(
-            text: text.isEmpty ? ' ' : text,
-            style: const pw.TextStyle(fontSize: 11, lineSpacing: 2),
-          ),
-        ],
-      ),
-    );
-    final out = await _outFile('text');
-    await out.writeAsBytes(await doc.save(), flush: true);
-    return out;
-  }
-
-  /// Save [text] to a `.txt` file in the cache dir for sharing.
-  Future<File> textToTxt(String text) async {
-    final out = await _outFile('text', ext: 'txt');
-    await out.writeAsString(text, flush: true);
     return out;
   }
 

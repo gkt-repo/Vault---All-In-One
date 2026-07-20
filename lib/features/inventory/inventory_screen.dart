@@ -291,6 +291,25 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     IconButton(
                       icon: const Icon(Icons.delete_outline),
                       onPressed: () async {
+                        final ok = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: const Text('Delete item?'),
+                            content: Text('"${item.name}" and its photo '
+                                'will be permanently deleted.'),
+                            actions: [
+                              TextButton(
+                                  onPressed: () => Navigator.pop(ctx, false),
+                                  child: const Text('Cancel')),
+                              FilledButton(
+                                  style: FilledButton.styleFrom(
+                                      backgroundColor: Colors.red),
+                                  onPressed: () => Navigator.pop(ctx, true),
+                                  child: const Text('Delete')),
+                            ],
+                          ),
+                        );
+                        if (ok != true) return;
                         await _dao.delete(item.id);
                         if (originalPhoto != null) {
                           await MediaStore.instance.deleteBlob(originalPhoto);

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 1080 1920">
+  <rect width="1080" height="1920" fill="#0f172a"/>
+  <rect x="90" y="90" width="900" height="1740" rx="48" fill="#f8fafc"/>
+  <rect x="128" y="138" width="824" height="1644" rx="36" fill="#ffffff"/>
+  <rect x="160" y="180" width="760" height="96" rx="28" fill="#0f766e"/>
+  <text x="220" y="242" font-family="Segoe UI, Arial, sans-serif" font-size="42" font-weight="700" fill="#ffffff">Bill Reminders</text>
+  <circle cx="850" cy="228" r="28" fill="#ffffff" fill-opacity="0.2"/>
+  <text x="838" y="238" font-family="Segoe UI, Arial, sans-serif" font-size="28" fill="#ffffff">⏱</text>
+  <rect x="180" y="330" width="720" height="150" rx="26" fill="#ffffff" stroke="#e2e8f0"/>
+  <rect x="208" y="360" width="64" height="64" rx="20" fill="#dcfce7"/>
+  <text x="224" y="404" font-family="Segoe UI, Arial, sans-serif" font-size="34" fill="#16a34a">💳</text>
+  <text x="292" y="392" font-family="Segoe UI, Arial, sans-serif" font-size="34" font-weight="700" fill="#0f172a">Electric Bill</text>
+  <text x="292" y="432" font-family="Segoe UI, Arial, sans-serif" font-size="24" fill="#64748b">Due: 25 Jul • ₹2,450</text>
+  <rect x="770" y="372" width="110" height="42" rx="21" fill="#fef2f2"/>
+  <text x="800" y="400" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700" fill="#dc2626">Overdue</text>
+  <rect x="180" y="510" width="720" height="150" rx="26" fill="#ffffff" stroke="#e2e8f0"/>
+  <rect x="208" y="540" width="64" height="64" rx="20" fill="#dbeafe"/>
+  <text x="224" y="584" font-family="Segoe UI, Arial, sans-serif" font-size="34" fill="#2563eb">📱</text>
+  <text x="292" y="572" font-family="Segoe UI, Arial, sans-serif" font-size="34" font-weight="700" fill="#0f172a">Internet Plan</text>
+  <text x="292" y="612" font-family="Segoe UI, Arial, sans-serif" font-size="24" fill="#64748b">Due: 02 Aug • ₹999</text>
+  <rect x="770" y="552" width="110" height="42" rx="21" fill="#ecfeff"/>
+  <text x="806" y="580" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700" fill="#0891b2">Due soon</text>
+  <rect x="180" y="690" width="720" height="150" rx="26" fill="#ffffff" stroke="#e2e8f0"/>
+  <rect x="208" y="720" width="64" height="64" rx="20" fill="#fef3c7"/>
+  <text x="224" y="764" font-family="Segoe UI, Arial, sans-serif" font-size="34" fill="#d97706">🏠</text>
+  <text x="292" y="752" font-family="Segoe UI, Arial, sans-serif" font-size="34" font-weight="700" fill="#0f172a">Rent</text>
+  <text x="292" y="792" font-family="Segoe UI, Arial, sans-serif" font-size="24" fill="#64748b">Due: 10 Aug • ₹12,500</text>
+  <rect x="770" y="732" width="110" height="42" rx="21" fill="#fefce8"/>
+  <text x="804" y="760" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700" fill="#a16207">Upcoming</text>
+  <circle cx="830" cy="1490" r="46" fill="#0f766e"/>
+  <text x="814" y="1506" font-family="Segoe UI, Arial, sans-serif" font-size="44" font-weight="700" fill="#ffffff">+</text>
+</svg>

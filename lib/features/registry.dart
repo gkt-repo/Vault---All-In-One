@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'attendance/attendance_badge.dart';
+import 'attendance/attendance_screen.dart';
 import 'bill/bill_screen.dart';
 import 'clipboard/clipboard_screen.dart';
 import 'countdown/countdown_screen.dart';
@@ -39,6 +41,10 @@ class FeatureMeta {
   final List<String> keywords;
   final Widget Function() builder;
 
+  /// Optional live widget rendered inside the tile next to the title (e.g.
+  /// the Attendance Tracker's overall percentage pill). Most tiles have none.
+  final Widget Function()? badge;
+
   const FeatureMeta({
     required this.id,
     required this.title,
@@ -48,6 +54,7 @@ class FeatureMeta {
     required this.tier,
     required this.builder,
     this.keywords = const [],
+    this.badge,
   });
 
   bool matches(String query) {
@@ -282,6 +289,28 @@ class FeatureRegistry {
       tier: 4,
       keywords: ['travel', 'trip', 'template', 'checklist'],
       builder: PackingScreen.new,
+    ),
+    FeatureMeta(
+      id: 'attendance',
+      title: 'Attendance Tracker',
+      subtitle: 'Mark classes & track %',
+      icon: Icons.fact_check_rounded,
+      color: Color(0xFF0288D1),
+      tier: 4,
+      keywords: [
+        'attendance',
+        'present',
+        'absent',
+        'cancelled',
+        'extra',
+        'class',
+        'lecture',
+        'subject',
+        'percentage',
+        'college',
+      ],
+      builder: AttendanceScreen.new,
+      badge: AttendanceTileBadge.new,
     ),
     FeatureMeta(
       id: 'study',

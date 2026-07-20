@@ -1,4 +1,4 @@
-package com.allinone.all_in_one
+package com.gulshan.allinone
 
 import android.os.Bundle
 import android.view.WindowManager
@@ -17,10 +17,7 @@ class MainActivity : FlutterFragmentActivity() {
         // superset of the vault/unlock screens) so a space's contents can never
         // be captured — including the recents snapshot taken at the instant the
         // app is backgrounded, before lock-on-background finishes.
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_SECURE,
-            WindowManager.LayoutParams.FLAG_SECURE,
-        )
+        applyScreenshotProtection(true)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -31,6 +28,28 @@ class MainActivity : FlutterFragmentActivity() {
             BiometricKey.CHANNEL,
         ).setMethodCallHandler { call, result ->
             biometricKey.handle(call, result)
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.gulshan.allinone/screen_security",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "setScreenshotProtection" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: true
+                    applyScreenshotProtection(enabled)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun applyScreenshotProtection(enabled: Boolean) {
+        if (enabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
 }

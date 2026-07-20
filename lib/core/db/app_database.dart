@@ -16,7 +16,7 @@ class AppDatabase {
   AppDatabase._();
   static final AppDatabase instance = AppDatabase._();
 
-  static const int _dbVersion = 4;
+  static const int _dbVersion = 8;
 
   Database? _db;
 
@@ -78,10 +78,12 @@ class AppDatabase {
     // v2: per-space UI preferences (home tile order / hidden tools) moved out of
     // global shared_preferences into each space's own encrypted DB, so a space's
     // arrangement is private and the number of spaces is never revealed.
-    2: ['''CREATE TABLE space_pref(
+    2: [
+      '''CREATE TABLE space_pref(
           key TEXT PRIMARY KEY,
           value TEXT
-        )'''],
+        )''',
+    ],
     // v3: Document Organizer + File Organizer replaced by the Private Vault —
     // a single encrypted, PIN-locked file/folder store. Existing document
     // attachments are carried over as vault files (the `enc:` reference format
@@ -116,6 +118,65 @@ class AppDatabase {
           paidAt INTEGER NOT NULL
         )''',
     ],
+    // v5: link Bill Reminder to the Expense Tracker. `bill.walletId` lets each
+    // bill pick which wallet it draws from/credits; `bill.expenseId` tracks the
+    // outflow expense created immediately for an Amount Receivable entry (money
+    // already handed out); `bill_payment.expenseId` tracks the expense/income
+    // created when a bill is marked paid or a receivable is marked received.
+    // Also renames the old "Udhar (owed to me)" bill type to "Amount
+    // Receivable" so existing rows keep matching the app's special-cased logic.
+    5: [
+      'ALTER TABLE bill ADD COLUMN walletId TEXT',
+      'ALTER TABLE bill ADD COLUMN expenseId TEXT',
+      'ALTER TABLE bill_payment ADD COLUMN expenseId TEXT',
+      '''UPDATE bill SET type = 'Amount Receivable'
+          WHERE type = 'Udhar (owed to me)' ''',
+      '''UPDATE bill_payment SET type = 'Amount Receivable'
+          WHERE type = 'Udhar (owed to me)' ''',
+    ],
+    // v6: track which Expense Tracker categories are user-created vs the
+    // built-in defaults seeded on first run, so only user-created ones can be
+    // deleted from the UI. Existing rows default to 1 (deletable); for each
+    // shipped default name only the *oldest* matching row is flipped back to
+    // 0 — that's the seeded default itself, since defaults are seeded on
+    // first run (before any user category exists) and weren't deletable
+    // before this version. Matching on name alone would also lock a
+    // same-named category the user created themselves (nothing prevents a
+    // duplicate 'Food'), hence the MIN(rowid) per (type, name).
+    6: [
+      'ALTER TABLE category ADD COLUMN isCustom INTEGER NOT NULL DEFAULT 1',
+      '''UPDATE category SET isCustom = 0 WHERE rowid IN (
+          SELECT MIN(rowid) FROM category WHERE
+            (type = 'expense' AND name IN ('Food','Transport','Shopping','Bills','Health','Other'))
+            OR (type = 'income' AND name IN ('Salary','Business','Gift','Other'))
+          GROUP BY type, name)''',
+    ],
+    // v7: Attendance Tracker — its own subject list (independent of the Study
+    // Planner's `subject` table) and one row per class occurrence. `dateKey`
+    // is the local calendar day as yyyyMMdd (e.g. 20260714), so a day's
+    // identity never shifts with timezone changes; a subject may have several
+    // entries on one day (two lectures, or a regular + an extra class).
+    7: [
+      '''CREATE TABLE att_subject(
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          color INTEGER,
+          createdAt INTEGER NOT NULL
+        )''',
+      '''CREATE TABLE att_entry(
+          id TEXT PRIMARY KEY,
+          subjectId TEXT NOT NULL,
+          dateKey INTEGER NOT NULL,
+          status TEXT NOT NULL,
+          createdAt INTEGER NOT NULL
+        )''',
+    ],
+    // v8: Track bill reminder creation/merge events so added entries are
+    // visible in history even when merged into an existing bill.
+    8: [
+      "ALTER TABLE bill_payment ADD COLUMN eventType TEXT NOT NULL DEFAULT 'payment'",
+      'ALTER TABLE bill_payment ADD COLUMN dueDate INTEGER',
+    ],
   };
 
   /// The complete schema at version 1.
@@ -134,7 +195,8 @@ class AppDatabase {
         name TEXT NOT NULL,
         type TEXT NOT NULL,
         icon INTEGER,
-        color INTEGER
+        color INTEGER,
+        isCustom INTEGER NOT NULL DEFAULT 1
       )''',
     '''CREATE TABLE expense(
         id TEXT PRIMARY KEY,
@@ -222,7 +284,9 @@ class AppDatabase {
         dueDate INTEGER NOT NULL,
         repeatEvery TEXT,
         paid INTEGER NOT NULL DEFAULT 0,
-        notifId INTEGER
+        notifId INTEGER,
+        walletId TEXT,
+        expenseId TEXT
       )''',
     '''CREATE TABLE bill_payment(
         id TEXT PRIMARY KEY,
@@ -230,7 +294,10 @@ class AppDatabase {
         name TEXT NOT NULL,
         type TEXT,
         amount REAL NOT NULL DEFAULT 0,
-        paidAt INTEGER NOT NULL
+        paidAt INTEGER NOT NULL,
+        eventType TEXT NOT NULL DEFAULT 'payment',
+        dueDate INTEGER,
+        expenseId TEXT
       )''',
 
     // ---- Vehicle Service Log ----
@@ -380,14 +447,34 @@ class AppDatabase {
         key TEXT PRIMARY KEY,
         value TEXT
       )''',
+
+    // ---- Attendance Tracker (added v7) ----
+    '''CREATE TABLE att_subject(
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        color INTEGER,
+        createdAt INTEGER NOT NULL
+      )''',
+    '''CREATE TABLE att_entry(
+        id TEXT PRIMARY KEY,
+        subjectId TEXT NOT NULL,
+        dateKey INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        createdAt INTEGER NOT NULL
+      )''',
   ];
 
   /// Read a per-space preference value, or null if unset / no space open.
   Future<String?> getPref(String key) async {
     if (!isOpen) return null;
     final db = await database;
-    final rows = await db.query('space_pref',
-        columns: ['value'], where: 'key = ?', whereArgs: [key], limit: 1);
+    final rows = await db.query(
+      'space_pref',
+      columns: ['value'],
+      where: 'key = ?',
+      whereArgs: [key],
+      limit: 1,
+    );
     if (rows.isEmpty) return null;
     return rows.first['value'] as String?;
   }
@@ -396,11 +483,10 @@ class AppDatabase {
   Future<void> setPref(String key, String value) async {
     if (!isOpen) return;
     final db = await database;
-    await db.insert(
-      'space_pref',
-      {'key': key, 'value': value},
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await db.insert('space_pref', {
+      'key': key,
+      'value': value,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   /// Delete a per-space preference (no-op if no space is open).

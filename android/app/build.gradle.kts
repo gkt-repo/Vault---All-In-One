@@ -15,7 +15,7 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-    namespace = "com.allinone.all_in_one"
+    namespace = "com.gulshan.allinone"
     // Some plugins (flutter_plugin_android_lifecycle) require compileSdk 36.
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
@@ -39,7 +39,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.allinone.all_in_one"
+        applicationId = "com.gulshan.allinone"
         // mobile_scanner + flutter_local_notifications need API 21+.
         minSdk = maxOf(flutter.minSdkVersion, 23)
         targetSdk = flutter.targetSdkVersion

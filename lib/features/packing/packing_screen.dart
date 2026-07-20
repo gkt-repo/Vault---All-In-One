@@ -244,8 +244,22 @@ class _PackingDetailState extends State<_PackingDetail> {
                                   child: const Icon(Icons.delete,
                                       color: Colors.white)),
                               onDismissed: (_) async {
+                                final messenger =
+                                    ScaffoldMessenger.of(context);
                                 await _itemDao.delete(i.id);
                                 _load();
+                                messenger
+                                  ..hideCurrentSnackBar()
+                                  ..showSnackBar(SnackBar(
+                                    content: Text('"${i.name}" deleted'),
+                                    action: SnackBarAction(
+                                      label: 'Undo',
+                                      onPressed: () async {
+                                        await _itemDao.upsert(i);
+                                        _load();
+                                      },
+                                    ),
+                                  ));
                               },
                               child: CheckboxListTile(
                                 value: i.checked,

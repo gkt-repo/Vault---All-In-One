@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,6 +12,7 @@ import 'crypto.dart';
 import 'legacy_media_migration.dart';
 import 'media_store.dart';
 import 'pin_lock.dart';
+import 'secure_storage.dart';
 import 'slot_store.dart';
 import 'vault_session.dart';
 
@@ -34,7 +34,7 @@ class VaultManager {
 
   final VaultSession session;
 
-  final FlutterSecureStorage _secure = const FlutterSecureStorage();
+  final VaultSecureStorage _secure = VaultSecureStorage();
   SlotStore? _slots;
 
   // Keys held in the platform keystore-backed secure storage.
@@ -377,17 +377,17 @@ class VaultManager {
   // ---- Secure-storage backed state ---------------------------------------
 
   Future<Uint8List> _pepper() async {
-    final existing = await _secure.read(key: _kPepper);
+    final existing = await _secure.read(_kPepper);
     if (existing != null && existing.isNotEmpty) {
       return _unhex(existing);
     }
     final pepper = VaultCrypto.randomBytes(32);
-    await _secure.write(key: _kPepper, value: _hex(pepper));
+    await _secure.write(_kPepper, _hex(pepper));
     return pepper;
   }
 
   Future<Set<int>> _occupied() async {
-    final s = await _secure.read(key: _kOccupied);
+    final s = await _secure.read(_kOccupied);
     if (s == null || s.isEmpty) return <int>{};
     return s
         .split(',')
@@ -397,7 +397,7 @@ class VaultManager {
   }
 
   Future<void> _setOccupied(Set<int> occupied) async {
-    await _secure.write(key: _kOccupied, value: occupied.join(','));
+    await _secure.write(_kOccupied, occupied.join(','));
   }
 
   Future<String> _spaceDbPath(int slotIndex) async {

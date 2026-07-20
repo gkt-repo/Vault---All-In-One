@@ -45,6 +45,17 @@ class _SettingsSheet extends StatelessWidget {
             value: settings.themeMode == ThemeMode.dark,
             onChanged: (_) => settings.toggleDark(),
           ),
+          SwitchListTile(
+            title: const Text('Screenshot protection'),
+            subtitle: Text(
+              settings.screenshotProtection
+                  ? 'Prevent screenshots and screen recording'
+                  : 'Screenshots allowed',
+            ),
+            secondary: const Icon(Icons.shield_rounded),
+            value: settings.screenshotProtection,
+            onChanged: (value) => settings.screenshotProtection = value,
+          ),
           ListTile(
             leading: const Icon(Icons.attach_money_rounded),
             title: const Text('Currency symbol'),

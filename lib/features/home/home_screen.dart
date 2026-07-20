@@ -469,6 +469,7 @@ class _FeatureTile extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (feature.badge != null && !editing) feature.badge!(),
                 if (editing) ...[
                   InkWell(
                     customBorder: const CircleBorder(),
@@ -609,6 +610,7 @@ class _FavoriteCard extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (feature.badge != null) feature.badge!(),
                 const SizedBox(width: 8),
                 editing
                     ? IconButton(

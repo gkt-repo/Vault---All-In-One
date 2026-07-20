@@ -167,8 +167,21 @@ class _PlannerScreenState extends State<PlannerScreen> {
             child: const Icon(Icons.delete, color: Colors.white),
           ),
           onDismissed: (_) async {
+            final messenger = ScaffoldMessenger.of(context);
             await _taskDao.delete(t.id);
             _load();
+            messenger
+              ..hideCurrentSnackBar()
+              ..showSnackBar(SnackBar(
+                content: Text('"${t.title}" deleted'),
+                action: SnackBarAction(
+                  label: 'Undo',
+                  onPressed: () async {
+                    await _taskDao.upsert(t);
+                    _load();
+                  },
+                ),
+              ));
           },
           child: ListTile(
             leading: Checkbox(

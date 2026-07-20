@@ -1,3 +1,4 @@
 {
-    "cmake.sourceDirectory": "/home/gulshan/Projects/All In One/linux/flutter"
+    "cmake.sourceDirectory": "/home/gulshan/Projects/All In One/linux/flutter",
+    "python-envs.defaultEnvManager": "ms-python.python:system"
 }

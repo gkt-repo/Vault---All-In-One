@@ -137,6 +137,32 @@ class _VehicleScreenState extends State<VehicleScreen> {
     setState(() => _loading = false);
   }
 
+  Future<void> _confirmDeleteVehicle(Vehicle v) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete vehicle?'),
+        content: Text('"${v.name}" and all its fuel and service records '
+            'will be permanently deleted.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await NotificationService.instance.cancel(_insuranceNotifId(v.id));
+    await _vehicleDao.delete(v.id);
+    await _fuelDao.deleteWhere('vehicleId = ?', [v.id]);
+    await _serviceDao.deleteWhere('vehicleId = ?', [v.id]);
+    _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -170,12 +196,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
                           if (choice == 'edit') {
                             _vehicleDialog(existing: v);
                           } else if (choice == 'delete') {
-                            await NotificationService.instance
-                                .cancel(_insuranceNotifId(v.id));
-                            await _vehicleDao.delete(v.id);
-                            await _fuelDao.deleteWhere('vehicleId = ?', [v.id]);
-                            await _serviceDao.deleteWhere('vehicleId = ?', [v.id]);
-                            _load();
+                            _confirmDeleteVehicle(v);
                           }
                         },
                         itemBuilder: (_) => const [
@@ -401,8 +422,23 @@ class _VehicleDetailState extends State<_VehicleDetail> {
                                     trailing: IconButton(
                                       icon: const Icon(Icons.delete_outline),
                                       onPressed: () async {
+                                        final messenger =
+                                            ScaffoldMessenger.of(context);
                                         await _fuelDao.delete(f.id);
                                         _load();
+                                        messenger
+                                          ..hideCurrentSnackBar()
+                                          ..showSnackBar(SnackBar(
+                                            content: const Text(
+                                                'Fuel entry deleted'),
+                                            action: SnackBarAction(
+                                              label: 'Undo',
+                                              onPressed: () async {
+                                                await _fuelDao.upsert(f);
+                                                _load();
+                                              },
+                                            ),
+                                          ));
                                       },
                                     ),
                                   ))

@@ -318,6 +318,26 @@ class _NoteEditorState extends State<_NoteEditor> {
                 if (v == 'checklist') {
                   setState(() => _n.isChecklist = !_n.isChecklist);
                 } else if (v == 'delete') {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text('Delete note?'),
+                      content: const Text(
+                          'The note and its attached images will be '
+                          'permanently deleted.'),
+                      actions: [
+                        TextButton(
+                            onPressed: () => Navigator.pop(ctx, false),
+                            child: const Text('Cancel')),
+                        FilledButton(
+                            style: FilledButton.styleFrom(
+                                backgroundColor: Colors.red),
+                            onPressed: () => Navigator.pop(ctx, true),
+                            child: const Text('Delete')),
+                      ],
+                    ),
+                  );
+                  if (ok != true) return;
                   _deleted = true;
                   await widget.dao.delete(_n.id);
                   for (final ref in _n.images) {

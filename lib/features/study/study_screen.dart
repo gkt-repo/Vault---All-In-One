@@ -113,6 +113,31 @@ class _StudyScreenState extends State<StudyScreen> {
   Subject? _subjectById(String id) =>
       _subjects.where((s) => s.id == id).firstOrNull;
 
+  Future<void> _confirmDeleteSubject(Subject s) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete subject?'),
+        content: Text('"${s.name}" and its timetable slots and revision '
+            'topics will be permanently deleted.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _subjectDao.delete(s.id);
+    await _slotDao.deleteWhere('subjectId = ?', [s.id]);
+    await _revisionDao.deleteWhere('subjectId = ?', [s.id]);
+    _load();
+  }
+
   String _fmtTime(int minutes) {
     final h = minutes ~/ 60;
     final m = minutes % 60;
@@ -176,12 +201,7 @@ class _StudyScreenState extends State<StudyScreen> {
                 title: Text(s.name),
                 trailing: IconButton(
                   icon: const Icon(Icons.delete_outline),
-                  onPressed: () async {
-                    await _subjectDao.delete(s.id);
-                    await _slotDao.deleteWhere('subjectId = ?', [s.id]);
-                    await _revisionDao.deleteWhere('subjectId = ?', [s.id]);
-                    _load();
-                  },
+                  onPressed: () => _confirmDeleteSubject(s),
                 ),
               ))
           .toList(),
@@ -222,8 +242,21 @@ class _StudyScreenState extends State<StudyScreen> {
                 trailing: IconButton(
                   icon: const Icon(Icons.delete_outline),
                   onPressed: () async {
+                    final messenger = ScaffoldMessenger.of(context);
                     await _slotDao.delete(slot.id);
                     _load();
+                    messenger
+                      ..hideCurrentSnackBar()
+                      ..showSnackBar(SnackBar(
+                        content: const Text('Slot deleted'),
+                        action: SnackBarAction(
+                          label: 'Undo',
+                          onPressed: () async {
+                            await _slotDao.upsert(slot);
+                            _load();
+                          },
+                        ),
+                      ));
                   },
                 ),
               );
@@ -265,8 +298,21 @@ class _StudyScreenState extends State<StudyScreen> {
                 secondary: IconButton(
                   icon: const Icon(Icons.delete_outline),
                   onPressed: () async {
+                    final messenger = ScaffoldMessenger.of(context);
                     await _revisionDao.delete(r.id);
                     _load();
+                    messenger
+                      ..hideCurrentSnackBar()
+                      ..showSnackBar(SnackBar(
+                        content: Text('"${r.topic}" deleted'),
+                        action: SnackBarAction(
+                          label: 'Undo',
+                          onPressed: () async {
+                            await _revisionDao.upsert(r);
+                            _load();
+                          },
+                        ),
+                      ));
                   },
                 ),
                 onChanged: (v) async {

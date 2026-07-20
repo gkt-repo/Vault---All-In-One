@@ -236,15 +236,43 @@ class BackupService {
   /// Copy [table] from the attached backup DB into the live space DB, matching
   /// on the columns the two schemas share (robust to minor schema drift) and
   /// upserting by primary key. Returns the number of source rows.
+  ///
+  /// This must be a real upsert, not `INSERT OR REPLACE`: the attached backup
+  /// keeps whatever (possibly older) schema it was created with, and REPLACE
+  /// deletes the whole live row before re-inserting only the shared columns —
+  /// silently resetting every column the backup predates (e.g.
+  /// `bill.expenseId`, `category.isCustom`) to its default. `ON CONFLICT … DO
+  /// UPDATE` overwrites only the columns the backup actually carries and
+  /// leaves the rest of the live row alone.
   static Future<int> _mergeTable(Transaction txn, String table) async {
-    final mainCols = await _columns(txn, 'main', table);
+    final mainInfo = await txn.rawQuery('PRAGMA main.table_info("$table")');
+    final mainCols = [for (final r in mainInfo) r['name'] as String];
     final bakCols = await _columns(txn, 'bak', table);
     final common = mainCols.where(bakCols.contains).toList();
     if (common.isEmpty) return 0;
     final cols = common.map((c) => '"$c"').join(', ');
-    await txn.rawInsert(
-      'INSERT OR REPLACE INTO main."$table" ($cols) SELECT $cols FROM bak."$table"',
-    );
+    final pk = [
+      for (final r in mainInfo)
+        if ((r['pk'] as int? ?? 0) > 0) r['name'] as String,
+    ];
+    if (pk.isEmpty || !pk.every(common.contains)) {
+      // No shared key to match rows on — fall back to whole-row replace.
+      await txn.rawInsert(
+        'INSERT OR REPLACE INTO main."$table" ($cols) SELECT $cols FROM bak."$table"',
+      );
+    } else {
+      final target = pk.map((c) => '"$c"').join(', ');
+      final updates = common
+          .where((c) => !pk.contains(c))
+          .map((c) => '"$c" = excluded."$c"')
+          .join(', ');
+      // `WHERE true` disambiguates the upsert clause after a SELECT source.
+      await txn.rawInsert(
+        'INSERT INTO main."$table" ($cols) '
+        'SELECT $cols FROM bak."$table" WHERE true '
+        'ON CONFLICT($target) DO ${updates.isEmpty ? 'NOTHING' : 'UPDATE SET $updates'}',
+      );
+    }
     final count = await txn
         .rawQuery('SELECT COUNT(*) AS n FROM bak."$table"');
     return (count.first['n'] as int?) ?? 0;
