@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:reorderable_grid_view/reorderable_grid_view.dart'
     show ReorderableGridView;
 
+import '../../core/shortcuts/feature_shortcut_controller.dart';
 import '../registry.dart';
 import 'home_order_provider.dart';
 import 'settings_sheet.dart';
@@ -21,13 +22,42 @@ class _HomeScreenState extends State<HomeScreen> {
   final _pageController = PageController();
   final _searchController = TextEditingController();
   final _searchFocus = FocusNode();
+  FeatureShortcutController? _shortcuts;
+  bool _openingPendingFeature = false;
 
   @override
   void dispose() {
+    _shortcuts?.removeListener(_scheduleOpenPendingFeature);
     _pageController.dispose();
     _searchController.dispose();
     _searchFocus.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final shortcuts = context.read<FeatureShortcutController>();
+    if (_shortcuts == shortcuts) return;
+    _shortcuts?.removeListener(_scheduleOpenPendingFeature);
+    _shortcuts = shortcuts..addListener(_scheduleOpenPendingFeature);
+    _scheduleOpenPendingFeature();
+  }
+
+  void _scheduleOpenPendingFeature() {
+    if (_openingPendingFeature) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _openingPendingFeature) return;
+      final shortcuts = context.read<FeatureShortcutController>();
+      final featureId = shortcuts.pendingFeatureId;
+      if (featureId == null) return;
+      final feature = FeatureRegistry.byId[featureId];
+      shortcuts.consumePendingFeature();
+      if (feature == null) return;
+      _openingPendingFeature = true;
+      _openFeature(context, feature);
+      _openingPendingFeature = false;
+    });
   }
 
   void _goToPage(int page) {
@@ -51,21 +81,21 @@ class _HomeScreenState extends State<HomeScreen> {
           behavior: HitTestBehavior.translucent,
           onTap: () => FocusScope.of(context).unfocus(),
           child: Column(
-          children: [
-            _header(context),
-            _searchBar(context),
-            _filterTabs(context),
-            Expanded(
-              child: PageView(
-                controller: _pageController,
-                onPageChanged: (i) => setState(() => _favoritesOnly = i == 1),
-                children: [
-                  _page(context, order, favorites: false),
-                  _page(context, order, favorites: true),
-                ],
+            children: [
+              _header(context),
+              _searchBar(context),
+              _filterTabs(context),
+              Expanded(
+                child: PageView(
+                  controller: _pageController,
+                  onPageChanged: (i) => setState(() => _favoritesOnly = i == 1),
+                  children: [
+                    _page(context, order, favorites: false),
+                    _page(context, order, favorites: true),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
           ),
         ),
       ),
@@ -378,6 +408,34 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
+Future<void> _openFeature(BuildContext context, FeatureMeta feature) {
+  return Navigator.of(context).push(
+    MaterialPageRoute(
+      settings: RouteSettings(name: 'feature/${feature.id}'),
+      builder: (_) => feature.builder(),
+    ),
+  );
+}
+
+Future<void> _requestFeatureShortcut(
+  BuildContext context,
+  FeatureMeta feature,
+) async {
+  final shortcuts = context.read<FeatureShortcutController>();
+  final messenger = ScaffoldMessenger.of(context);
+  final supported = await shortcuts.createPinnedShortcut(feature);
+  if (!context.mounted) return;
+  messenger.showSnackBar(
+    SnackBar(
+      content: Text(
+        supported
+            ? 'Add ${feature.title} from the system prompt'
+            : 'Home screen shortcuts are not supported on this device',
+      ),
+    ),
+  );
+}
+
 class _FeatureTile extends StatelessWidget {
   final FeatureMeta feature;
   final bool editing;
@@ -427,11 +485,7 @@ class _FeatureTile extends StatelessWidget {
         shape: const StadiumBorder(),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: editing
-              ? null
-              : () => Navigator.of(
-                  context,
-                ).push(MaterialPageRoute(builder: (_) => feature.builder())),
+          onTap: editing ? null : () => _openFeature(context, feature),
           onLongPress: onLongPress,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(8, 8, 14, 8),
@@ -484,6 +538,18 @@ class _FeatureTile extends StatelessWidget {
                         color: favorite
                             ? const Color(0xFFF5A623)
                             : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () => _requestFeatureShortcut(context, feature),
+                    child: Padding(
+                      padding: const EdgeInsets.all(3),
+                      child: Icon(
+                        Icons.add_to_home_screen_rounded,
+                        size: 16,
+                        color: scheme.onSurfaceVariant,
                       ),
                     ),
                   ),
@@ -553,11 +619,7 @@ class _FavoriteCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(36),
         child: InkWell(
           borderRadius: BorderRadius.circular(36),
-          onTap: editing
-              ? null
-              : () => Navigator.of(
-                  context,
-                ).push(MaterialPageRoute(builder: (_) => feature.builder())),
+          onTap: editing ? null : () => _openFeature(context, feature),
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Row(
@@ -613,13 +675,24 @@ class _FavoriteCard extends StatelessWidget {
                 if (feature.badge != null) feature.badge!(),
                 const SizedBox(width: 8),
                 editing
-                    ? IconButton(
-                        tooltip: 'Remove favourite',
-                        onPressed: onToggleFavorite,
-                        icon: const Icon(
-                          Icons.star_rounded,
-                          color: Color(0xFFF5A623),
-                        ),
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Add shortcut',
+                            onPressed: () =>
+                                _requestFeatureShortcut(context, feature),
+                            icon: const Icon(Icons.add_to_home_screen_rounded),
+                          ),
+                          IconButton(
+                            tooltip: 'Remove favourite',
+                            onPressed: onToggleFavorite,
+                            icon: const Icon(
+                              Icons.star_rounded,
+                              color: Color(0xFFF5A623),
+                            ),
+                          ),
+                        ],
                       )
                     : Icon(
                         Icons.chevron_right_rounded,

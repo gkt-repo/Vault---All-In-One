@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- The NIT Hamirpur results portal is an official legacy HTTP site. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">results.nith.ac.in</domain>
+    </domain-config>
+</network-security-config>

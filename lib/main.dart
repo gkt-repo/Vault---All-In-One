@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/notifications/notification_service.dart';
 import 'core/settings/settings_provider.dart';
+import 'core/shortcuts/feature_shortcut_controller.dart';
 import 'core/theme/app_theme.dart';
 import 'core/vault/lock_settings.dart';
 import 'core/vault/picker_guard.dart';
@@ -52,6 +53,7 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
   // Owned here (not in a provider `create`) so the lifecycle observer can lock
   // the session when the app is backgrounded.
   late final VaultSession _session;
+  late final FeatureShortcutController _featureShortcuts;
 
   // Root navigator. On lock we pop every pushed feature screen (Notes, Vault,
   // Bills…) back to the auth gate — otherwise a screen opened with
@@ -73,8 +75,10 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     _session = VaultSession();
+    _featureShortcuts = FeatureShortcutController();
     _session.addListener(_onSessionChanged);
     WidgetsBinding.instance.addObserver(this);
+    unawaited(_featureShortcuts.initialize());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_checkForPlayStoreUpdate());
     });
@@ -84,6 +88,7 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
   void dispose() {
     _idleTimer?.cancel();
     _session.removeListener(_onSessionChanged);
+    _featureShortcuts.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -165,6 +170,9 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
       providers: [
         ChangeNotifierProvider.value(value: widget.settings),
         ChangeNotifierProvider<VaultSession>.value(value: _session),
+        ChangeNotifierProvider<FeatureShortcutController>.value(
+          value: _featureShortcuts,
+        ),
         ChangeNotifierProvider(create: (_) => HomeOrderProvider(_session)),
         Provider(create: (_) => VaultManager(_session)),
       ],

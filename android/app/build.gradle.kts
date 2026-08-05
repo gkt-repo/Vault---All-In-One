@@ -82,7 +82,7 @@ flutter {
 }
 
 dependencies {
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     // BiometricPrompt for the fingerprint-bound Keystore key (vault 2FA).
     implementation("androidx.biometric:biometric:1.1.0")
 }

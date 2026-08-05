@@ -47,6 +47,27 @@ class AttendanceProvider extends ChangeNotifier {
     await load();
   }
 
+  /// Adds OCR suggestions while preserving existing subjects (case-insensitive).
+  /// Returns how many subjects were actually created.
+  Future<int> addSubjectsFromTimetable(List<String> names) async {
+    final existing = subjects.map((s) => s.name.trim().toLowerCase()).toSet();
+    var added = 0;
+    const colors = [
+      0xFF0288D1, 0xFF2E7D32, 0xFFEF6C00, 0xFFC2185B, 0xFF6A1B9A, 0xFF00838F,
+    ];
+    for (final raw in names) {
+      final name = raw.trim();
+      if (name.isEmpty || !existing.add(name.toLowerCase())) continue;
+      await _subjectDao.upsert(AttSubject(
+        name: name,
+        color: colors[(subjects.length + added) % colors.length],
+      ));
+      added++;
+    }
+    if (added > 0) await load();
+    return added;
+  }
+
   Future<void> updateSubject(AttSubject s) async {
     await _subjectDao.upsert(s);
     await load();

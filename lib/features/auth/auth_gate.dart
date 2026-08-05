@@ -9,8 +9,63 @@ import '../home/home_screen.dart';
 /// Root gate: shows the launch chooser (Login / Register / Skip) until a space
 /// is unlocked, then reveals the app. Because it watches [VaultSession], locking
 /// from anywhere in the app returns the user here automatically.
-class AuthGate extends StatelessWidget {
+class AuthGate extends StatefulWidget {
   const AuthGate({super.key});
+
+  @override
+  State<AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
+  bool _attemptedAutoUnlock = false;
+  bool _autoUnlockInProgress = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_attemptedAutoUnlock) return;
+    _attemptedAutoUnlock = true;
+    // Wait until providers are available, then silently try the one space the
+    // user explicitly configured for no startup authentication. A failure is
+    // intentionally invisible: the normal Login screen remains usable.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _tryAutoUnlock());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The root app locks a vault when backgrounded. In no-auth mode, returning
+    // to the foreground should reopen the chosen encrypted space without a
+    // prompt, just like a cold launch does.
+    if (state == AppLifecycleState.resumed) _tryAutoUnlock();
+  }
+
+  Future<void> _tryAutoUnlock() async {
+    if (!mounted ||
+        _autoUnlockInProgress ||
+        context.read<VaultSession>().isUnlocked) {
+      return;
+    }
+    _autoUnlockInProgress = true;
+    try {
+      await context.read<VaultManager>().autoUnlock();
+    } catch (_) {
+      // The regular login UI remains available if secure storage is unavailable.
+    } finally {
+      _autoUnlockInProgress = false;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -48,12 +103,14 @@ class _LaunchScreen extends StatelessWidget {
                       const SizedBox(height: 12),
                       const Center(child: _LogoBadge()),
                       const SizedBox(height: 28),
-                      Text('Vault',
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.displaySmall?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -1,
-                          )),
+                      Text(
+                        'Vault',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.displaySmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -1,
+                        ),
+                      ),
                       const SizedBox(height: 6),
                       Text(
                         'Vault - All in one',
@@ -80,12 +137,17 @@ class _LaunchScreen extends StatelessWidget {
                         runSpacing: 8,
                         children: [
                           _TrustChip(
-                              icon: Icons.lock_rounded, label: 'Encrypted'),
+                            icon: Icons.lock_rounded,
+                            label: 'Encrypted',
+                          ),
                           _TrustChip(
-                              icon: Icons.fingerprint_rounded,
-                              label: 'Biometric'),
+                            icon: Icons.fingerprint_rounded,
+                            label: 'Biometric',
+                          ),
                           _TrustChip(
-                              icon: Icons.cloud_off_rounded, label: 'Offline'),
+                            icon: Icons.cloud_off_rounded,
+                            label: 'Offline',
+                          ),
                         ],
                       ),
                       const SizedBox(height: 36),
@@ -112,8 +174,11 @@ class _LaunchScreen extends StatelessWidget {
                       const SizedBox(height: 16),
                       TextButton.icon(
                         onPressed: () => _skip(context),
-                        icon: Icon(Icons.arrow_forward_rounded,
-                            size: 18, color: scheme.onSurfaceVariant),
+                        icon: Icon(
+                          Icons.arrow_forward_rounded,
+                          size: 18,
+                          color: scheme.onSurfaceVariant,
+                        ),
                         label: Text(
                           'Continue as guest',
                           style: TextStyle(color: scheme.onSurfaceVariant),
@@ -123,8 +188,9 @@ class _LaunchScreen extends StatelessWidget {
                         'Guest data is wiped on exit',
                         textAlign: TextAlign.center,
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant
-                              .withValues(alpha: isDark ? 0.5 : 0.6),
+                          color: scheme.onSurfaceVariant.withValues(
+                            alpha: isDark ? 0.5 : 0.6,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 12),
@@ -140,9 +206,9 @@ class _LaunchScreen extends StatelessWidget {
   }
 
   void _open(BuildContext context, _CredentialMode mode) {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => _CredentialScreen(mode: mode)),
-    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => _CredentialScreen(mode: mode)));
   }
 
   Future<void> _skip(BuildContext context) async {
@@ -213,8 +279,11 @@ class _LogoBadge extends StatelessWidget {
           ),
         ],
       ),
-      child: const Icon(Icons.shield_moon_rounded,
-          size: 48, color: Colors.white),
+      child: const Icon(
+        Icons.shield_moon_rounded,
+        size: 48,
+        color: Colors.white,
+      ),
     );
   }
 }
@@ -313,8 +382,8 @@ class _CredentialScreenState extends State<_CredentialScreen> {
         _error = e.isInvalidated
             ? 'Fingerprints changed — protected spaces can no longer be opened.'
             : e.code == 'unavailable'
-                ? 'No fingerprint available. Enrol one in system settings.'
-                : 'Fingerprint check cancelled.';
+            ? 'No fingerprint available. Enrol one in system settings.'
+            : 'Fingerprint check cancelled.';
       });
     } on VaultException catch (e) {
       setState(() {
@@ -336,9 +405,7 @@ class _CredentialScreenState extends State<_CredentialScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(
-        title: Text(_isRegister ? 'Register space' : 'Login'),
-      ),
+      appBar: AppBar(title: Text(_isRegister ? 'Register space' : 'Login')),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(24),
@@ -346,9 +413,9 @@ class _CredentialScreenState extends State<_CredentialScreen> {
             Text(
               _isRegister
                   ? 'Choose a password for a brand-new, fully-encrypted space. '
-                      'Your fingerprint is required alongside it every time.'
+                        'Your fingerprint is required alongside it every time.'
                   : 'Enter your space password. Your fingerprint will be '
-                      'requested to unlock.',
+                        'requested to unlock.',
               style: theme.textTheme.bodyMedium,
             ),
             const SizedBox(height: 24),
@@ -362,7 +429,8 @@ class _CredentialScreenState extends State<_CredentialScreen> {
                 errorText: _error,
                 suffixIcon: IconButton(
                   icon: Icon(
-                      _obscure ? Icons.visibility : Icons.visibility_off),
+                    _obscure ? Icons.visibility : Icons.visibility_off,
+                  ),
                   onPressed: () => setState(() => _obscure = !_obscure),
                 ),
               ),
@@ -373,8 +441,9 @@ class _CredentialScreenState extends State<_CredentialScreen> {
                 controller: _confirm,
                 obscureText: _obscure,
                 enabled: !_busy,
-                decoration:
-                    const InputDecoration(labelText: 'Confirm password'),
+                decoration: const InputDecoration(
+                  labelText: 'Confirm password',
+                ),
               ),
               const SizedBox(height: 20),
               Container(
@@ -385,8 +454,10 @@ class _CredentialScreenState extends State<_CredentialScreen> {
                 ),
                 child: Row(
                   children: [
-                    Icon(Icons.warning_amber_rounded,
-                        color: theme.colorScheme.onErrorContainer),
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      color: theme.colorScheme.onErrorContainer,
+                    ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
@@ -398,7 +469,8 @@ class _CredentialScreenState extends State<_CredentialScreen> {
                         'even with the correct password. Keep your enrolled '
                         'fingerprints unchanged.',
                         style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onErrorContainer),
+                          color: theme.colorScheme.onErrorContainer,
+                        ),
                       ),
                     ),
                   ],
@@ -411,13 +483,16 @@ class _CredentialScreenState extends State<_CredentialScreen> {
                   ? const SizedBox(
                       width: 18,
                       height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2))
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
                   : const Icon(Icons.fingerprint_rounded),
-              label: Text(_busy
-                  ? 'Working…'
-                  : _isRegister
-                      ? 'Create space'
-                      : 'Unlock'),
+              label: Text(
+                _busy
+                    ? 'Working…'
+                    : _isRegister
+                    ? 'Create space'
+                    : 'Unlock',
+              ),
               onPressed: _busy ? null : _submit,
             ),
           ],

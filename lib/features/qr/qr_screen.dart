@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -196,6 +198,7 @@ class _GenerateTabState extends State<_GenerateTab> {
   final _name = TextEditingController();
   final _phone = TextEditingController();
   String _data = '';
+  XFile? _logo;
 
   @override
   void dispose() {
@@ -221,6 +224,15 @@ class _GenerateTabState extends State<_GenerateTab> {
         _data = _text.text;
     }
     setState(() {});
+  }
+
+  Future<void> _pickLogo() async {
+    final image = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 85,
+    );
+    if (!mounted || image == null) return;
+    setState(() => _logo = image);
   }
 
   @override
@@ -266,6 +278,34 @@ class _GenerateTabState extends State<_GenerateTab> {
               decoration: const InputDecoration(labelText: 'Phone')),
         ],
         const SizedBox(height: 16),
+        OutlinedButton.icon(
+          onPressed: _pickLogo,
+          icon: const Icon(Icons.image_outlined),
+          label: Text(_logo == null ? 'Add image/logo' : 'Change image/logo'),
+        ),
+        if (_logo != null) ...[
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Image.file(
+                  File(_logo!.path),
+                  width: 48,
+                  height: 48,
+                  fit: BoxFit.cover,
+                ),
+              ),
+              const SizedBox(width: 12),
+              TextButton.icon(
+                onPressed: () => setState(() => _logo = null),
+                icon: const Icon(Icons.close),
+                label: const Text('Remove image'),
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 16),
         FilledButton.icon(
           onPressed: () async {
             _build();
@@ -282,7 +322,15 @@ class _GenerateTabState extends State<_GenerateTab> {
             child: Container(
               padding: const EdgeInsets.all(16),
               color: Colors.white,
-              child: QrImageView(data: _data, size: 220),
+              child: QrImageView(
+                data: _data,
+                size: 220,
+                errorCorrectionLevel: QrErrorCorrectLevel.H,
+                embeddedImage: _logo == null ? null : FileImage(File(_logo!.path)),
+                embeddedImageStyle: const QrEmbeddedImageStyle(
+                  size: Size(48, 48),
+                ),
+              ),
             ),
           ),
       ],

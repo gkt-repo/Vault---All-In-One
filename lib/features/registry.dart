@@ -4,6 +4,7 @@ import 'attendance/attendance_badge.dart';
 import 'attendance/attendance_screen.dart';
 import 'bill/bill_screen.dart';
 import 'clipboard/clipboard_screen.dart';
+import 'college/college_info_screen.dart';
 import 'countdown/countdown_screen.dart';
 import 'discount/discount_screen.dart';
 import 'emi/emi_screen.dart';
@@ -72,6 +73,25 @@ class FeatureRegistry {
   /// The single source of truth for all features, in default (tier) order.
   static const List<FeatureMeta> all = [
     // ---------------- Tier 1 ----------------
+    FeatureMeta(
+      id: 'college_info',
+      title: 'College Info',
+      subtitle: 'Official NIT information & results',
+      icon: Icons.school_rounded,
+      color: Color(0xFF00695C),
+      tier: 1,
+      keywords: [
+        'college',
+        'nit',
+        'hamirpur',
+        'result',
+        'notice',
+        'fees',
+        'hostel',
+        'academic',
+      ],
+      builder: CollegeInfoScreen.new,
+    ),
     FeatureMeta(
       id: 'expense',
       title: 'Expense Tracker',

@@ -20,6 +20,8 @@ Future<void> showSettingsSheet(BuildContext context) {
   return showModalBottomSheet(
     context: context,
     isScrollControlled: true,
+    isDismissible: true,
+    enableDrag: true,
     showDragHandle: true,
     builder: (_) => const _SettingsSheet(),
   );
@@ -33,136 +35,245 @@ class _SettingsSheet extends StatelessWidget {
     final settings = context.watch<SettingsProvider>();
     final order = context.watch<HomeOrderProvider>();
     return SafeArea(
-      child: ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-        children: [
-          Text('Settings', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 12),
-          SwitchListTile(
-            title: const Text('Dark mode'),
-            secondary: const Icon(Icons.dark_mode_rounded),
-            value: settings.themeMode == ThemeMode.dark,
-            onChanged: (_) => settings.toggleDark(),
-          ),
-          SwitchListTile(
-            title: const Text('Screenshot protection'),
-            subtitle: Text(
-              settings.screenshotProtection
-                  ? 'Prevent screenshots and screen recording'
-                  : 'Screenshots allowed',
-            ),
-            secondary: const Icon(Icons.shield_rounded),
-            value: settings.screenshotProtection,
-            onChanged: (value) => settings.screenshotProtection = value,
-          ),
-          ListTile(
-            leading: const Icon(Icons.attach_money_rounded),
-            title: const Text('Currency symbol'),
-            trailing: Text(settings.currency,
-                style: Theme.of(context).textTheme.titleMedium),
-            onTap: () => _pickCurrency(context, settings),
-          ),
-          const _AppLockSection(),
-          Builder(
-            builder: (context) {
-              final session = context.watch<VaultSession>();
-              return ListTile(
-                leading: const Icon(Icons.logout_rounded),
-                title: Text(session.isGuest
-                    ? 'End guest session'
-                    : 'Lock / switch space'),
-                subtitle: Text(session.isGuest
-                    ? 'End guest session (its data is wiped)'
-                    : 'Lock this space and return to the login screen'),
-                onTap: () => _lockSpace(context, session),
-              );
-            },
-          ),
-          const Divider(height: 32),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 4),
-            child: Text('Backup & restore',
-                style: TextStyle(fontWeight: FontWeight.w600)),
-          ),
-          ListTile(
-            leading: const Icon(Icons.ios_share_rounded),
-            title: const Text('Export encrypted backup'),
-            subtitle: const Text(
-                'Save this space to a portable .aio file, locked with a passphrase'),
-            onTap: () => _exportBackup(context),
-          ),
-          ListTile(
-            leading: const Icon(Icons.download_rounded),
-            title: const Text('Restore from backup'),
-            subtitle: const Text('Merge an .aio file into this space'),
-            onTap: () => _restoreBackup(context),
-          ),
-          Builder(
-            builder: (context) {
-              final session = context.watch<VaultSession>();
-              if (session.isGuest) return const SizedBox.shrink();
-              return Column(
-                children: [
-                  const Divider(height: 32),
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(16, 0, 16, 4),
-                    child: Text('This space',
-                        style: TextStyle(fontWeight: FontWeight.w600)),
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * .82,
+        child: DefaultTabController(
+          length: 3,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Settings',
+                    style: Theme.of(context).textTheme.titleLarge,
                   ),
-                  ListTile(
+                ),
+              ),
+              const TabBar(
+                tabs: [
+                  Tab(text: 'General'),
+                  Tab(text: 'Security'),
+                  Tab(text: 'Data'),
+                ],
+              ),
+              Expanded(
+                child: TabBarView(
+                  children: [
+                    _generalTab(context, settings, order),
+                    _securityTab(context, settings),
+                    _dataTab(context),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _generalTab(
+    BuildContext context,
+    SettingsProvider settings,
+    HomeOrderProvider order,
+  ) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      children: [
+        SwitchListTile(
+          title: const Text('Dark mode'),
+          secondary: const Icon(Icons.dark_mode_rounded),
+          value: settings.themeMode == ThemeMode.dark,
+          onChanged: (_) => settings.toggleDark(),
+        ),
+        ListTile(
+          leading: const Icon(Icons.attach_money_rounded),
+          title: const Text('Currency symbol'),
+          trailing: Text(
+            settings.currency,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          onTap: () => _pickCurrency(context, settings),
+        ),
+        const Divider(height: 32),
+        ListTile(
+          leading: const Icon(Icons.restart_alt_rounded),
+          title: const Text('Reset tile layout'),
+          subtitle: const Text('Restore default order & show all tools'),
+          onTap: () {
+            order.resetOrder();
+            Navigator.pop(context);
+          },
+        ),
+        if (order.hiddenFeatures.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              'Hidden tools',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+          for (final f in order.hiddenFeatures)
+            ListTile(
+              leading: Icon(f.icon, color: f.color),
+              title: Text(f.title),
+              trailing: TextButton(
+                onPressed: () => order.setHidden(f.id, false),
+                child: const Text('Show'),
+              ),
+            ),
+        ],
+        const SizedBox(height: 24),
+        Center(
+          child: Text(
+            '${FeatureRegistry.all.length} tools • v1.0.0',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _securityTab(BuildContext context, SettingsProvider settings) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            color: scheme.primaryContainer.withValues(alpha: .42),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: scheme.primary.withValues(alpha: .18)),
+          ),
+          child: Column(
+            children: [
+              SwitchListTile(
+                title: const Text('Screenshot protection'),
+                subtitle: Text(
+                  settings.screenshotProtection
+                      ? 'Prevent screenshots and screen recording'
+                      : 'Screenshots allowed',
+                ),
+                secondary: const Icon(Icons.shield_rounded),
+                value: settings.screenshotProtection,
+                onChanged: (value) => settings.screenshotProtection = value,
+              ),
+              const _AppLockSection(),
+              Builder(
+                builder: (context) {
+                  final session = context.watch<VaultSession>();
+                  if (session.isGuest) return const SizedBox.shrink();
+                  final manager = context.read<VaultManager>();
+                  return FutureBuilder<bool>(
+                    future: manager.noAuthenticationEnabled(),
+                    builder: (context, snapshot) {
+                      final noAuth = snapshot.data ?? false;
+                      return ListTile(
+                        leading: Icon(
+                          noAuth
+                              ? Icons.lock_open_rounded
+                              : Icons.fingerprint_rounded,
+                        ),
+                        title: const Text('Startup authentication'),
+                        subtitle: Text(
+                          noAuth
+                              ? 'No authentication — this space opens automatically'
+                              : 'Password + fingerprint required',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () =>
+                            _configureStartupAuthentication(context, noAuth),
+                      );
+                    },
+                  );
+                },
+              ),
+              Builder(
+                builder: (context) {
+                  final session = context.watch<VaultSession>();
+                  if (session.isGuest) return const SizedBox.shrink();
+                  return ListTile(
                     leading: const Icon(Icons.password_rounded),
                     title: const Text('Change password'),
                     subtitle: const Text(
-                        'Re-lock this space under a new password'),
+                      'Re-lock this space under a new password',
+                    ),
                     onTap: () => _changePassword(context),
-                  ),
-                  ListTile(
-                    leading: Icon(Icons.delete_forever_rounded,
-                        color: Theme.of(context).colorScheme.error),
-                    title: Text('Delete this space',
-                        style: TextStyle(
-                            color: Theme.of(context).colorScheme.error)),
-                    subtitle: const Text('Permanently wipe its data — no undo'),
-                    onTap: () => _deleteSpace(context),
-                  ),
-                ],
-              );
-            },
-          ),
-          const Divider(height: 32),
-          ListTile(
-            leading: const Icon(Icons.restart_alt_rounded),
-            title: const Text('Reset tile layout'),
-            subtitle: const Text('Restore default order & show all tools'),
-            onTap: () {
-              order.resetOrder();
-              Navigator.pop(context);
-            },
-          ),
-          if (order.hiddenFeatures.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16),
-              child: Text('Hidden tools', style: TextStyle(fontWeight: FontWeight.w600)),
-            ),
-            for (final f in order.hiddenFeatures)
-              ListTile(
-                leading: Icon(f.icon, color: f.color),
-                title: Text(f.title),
-                trailing: TextButton(
-                  onPressed: () => order.setHidden(f.id, false),
-                  child: const Text('Show'),
-                ),
+                  );
+                },
               ),
-          ],
-          const SizedBox(height: 8),
-          Center(
-            child: Text('${FeatureRegistry.all.length} tools • v1.0.0',
-                style: Theme.of(context).textTheme.bodySmall),
+            ],
           ),
-        ],
-      ),
+        ),
+        const SizedBox(height: 12),
+        Builder(
+          builder: (context) {
+            final session = context.watch<VaultSession>();
+            return ListTile(
+              leading: const Icon(Icons.logout_rounded),
+              title: Text(
+                session.isGuest ? 'End guest session' : 'Lock / switch space',
+              ),
+              subtitle: Text(
+                session.isGuest
+                    ? 'End guest session (its data is wiped)'
+                    : 'Lock this space and return to the login screen',
+              ),
+              onTap: () => _lockSpace(context, session),
+            );
+          },
+        ),
+        Builder(
+          builder: (context) {
+            final session = context.watch<VaultSession>();
+            if (session.isGuest) return const SizedBox.shrink();
+            return Container(
+              margin: const EdgeInsets.only(top: 8),
+              decoration: BoxDecoration(
+                color: scheme.errorContainer.withValues(alpha: .52),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: ListTile(
+                leading: Icon(
+                  Icons.delete_forever_rounded,
+                  color: scheme.error,
+                ),
+                title: Text(
+                  'Delete this space',
+                  style: TextStyle(color: scheme.error),
+                ),
+                subtitle: const Text('Permanently wipe its data — no undo'),
+                onTap: () => _deleteSpace(context),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _dataTab(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      children: [
+        ListTile(
+          leading: const Icon(Icons.ios_share_rounded),
+          title: const Text('Export encrypted backup'),
+          subtitle: const Text(
+            'Save this space to a portable .aio file, locked with a passphrase',
+          ),
+          onTap: () => _exportBackup(context),
+        ),
+        ListTile(
+          leading: const Icon(Icons.download_rounded),
+          title: const Text('Restore from backup'),
+          subtitle: const Text('Merge an .aio file into this space'),
+          onTap: () => _restoreBackup(context),
+        ),
+      ],
     );
   }
 
@@ -194,14 +305,17 @@ class _SettingsSheet extends StatelessWidget {
         builder: (_) => AlertDialog(
           title: const Text('End guest session?'),
           content: const Text(
-              'Guest data is temporary and will be permanently wiped.'),
+            'Guest data is temporary and will be permanently wiped.',
+          ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancel')),
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
             FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('End & wipe')),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('End & wipe'),
+            ),
           ],
         ),
       );
@@ -212,6 +326,81 @@ class _SettingsSheet extends StatelessWidget {
     // AuthGate into the login screen.
     Navigator.pop(context);
     await session.lock();
+  }
+
+  Future<void> _configureStartupAuthentication(
+    BuildContext context,
+    bool noAuthEnabled,
+  ) async {
+    final enable = !noAuthEnabled;
+    if (enable) {
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: const Text('Turn off startup authentication?'),
+          content: const Text(
+            'This space will open automatically whenever the app starts. '
+            'Anyone who can open this app on this device can view its data.\n\n'
+            'The database and files stay encrypted on disk.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
+      );
+      if (confirm != true || !context.mounted) return;
+    }
+
+    final password = await showDialog<String>(
+      context: context,
+      builder: (_) => _CurrentPasswordDialog(enable: enable),
+    );
+    if (password == null || !context.mounted) return;
+
+    final manager = context.read<VaultManager>();
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await _withBusy(
+        context,
+        enable ? 'Updating protection…' : 'Restoring protection…',
+        () => enable
+            ? manager.enableNoAuthentication(password)
+            : manager.disableNoAuthentication(password),
+      );
+      if (!context.mounted) return;
+      // Re-open Settings to refresh the mode from secure storage.
+      Navigator.pop(context);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            enable
+                ? 'This space will now open automatically'
+                : 'Password + fingerprint are required again',
+          ),
+        ),
+      );
+    } on BiometricException {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Fingerprint check failed — protection was not changed',
+          ),
+        ),
+      );
+    } on VaultException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Could not update protection: $e')),
+      );
+    }
   }
 
   // ---- Backup / restore ---------------------------------------------------
@@ -234,11 +423,17 @@ class _SettingsSheet extends StatelessWidget {
     final messenger = ScaffoldMessenger.of(context);
     try {
       final file = await _withBusy(
-          context, 'Encrypting backup…', () => BackupService.export(pass));
+        context,
+        'Encrypting backup…',
+        () => BackupService.export(pass),
+      );
       if (file == null) return;
       // Guarded so the share sheet's pause doesn't lock the session mid-share.
-      await PickerGuard.run(() => Share.shareXFiles([XFile(file.path)],
-          subject: 'Vault - All in one backup'));
+      await PickerGuard.run(
+        () => Share.shareXFiles([
+          XFile(file.path),
+        ], subject: 'Vault - All in one backup'),
+      );
     } on BackupException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.message)));
     } catch (e) {
@@ -259,15 +454,18 @@ class _SettingsSheet extends StatelessWidget {
       builder: (_) => AlertDialog(
         title: const Text('Restore into this space?'),
         content: const Text(
-            'The backup is merged into the space that is open now. Existing '
-            'items are kept; matching items are overwritten by the backup.'),
+          'The backup is merged into the space that is open now. Existing '
+          'items are kept; matching items are overwritten by the backup.',
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Continue')),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Continue'),
+          ),
         ],
       ),
     );
@@ -284,11 +482,18 @@ class _SettingsSheet extends StatelessWidget {
 
     try {
       final result = await _withBusy(
-          context, 'Restoring…', () => BackupService.restore(bytes, pass));
+        context,
+        'Restoring…',
+        () => BackupService.restore(bytes, pass),
+      );
       if (result == null) return;
-      messenger.showSnackBar(SnackBar(
+      messenger.showSnackBar(
+        SnackBar(
           content: Text(
-              'Restored: ${result.rowsMerged} items, ${result.mediaRestored} files')));
+            'Restored: ${result.rowsMerged} items, ${result.mediaRestored} files',
+          ),
+        ),
+      );
     } on BackupException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.message)));
     } catch (e) {
@@ -308,13 +513,18 @@ class _SettingsSheet extends StatelessWidget {
     final manager = context.read<VaultManager>();
     final messenger = ScaffoldMessenger.of(context);
     try {
-      await _withBusy(context, 'Updating…',
-          () => manager.changePassword(result.current, result.next));
-      messenger.showSnackBar(
-          const SnackBar(content: Text('Password changed')));
+      await _withBusy(
+        context,
+        'Updating…',
+        () => manager.changePassword(result.current, result.next),
+      );
+      messenger.showSnackBar(const SnackBar(content: Text('Password changed')));
     } on BiometricException {
-      messenger.showSnackBar(const SnackBar(
-          content: Text('Fingerprint check failed — password not changed')));
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Fingerprint check failed — password not changed'),
+        ),
+      );
     } on VaultException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.message)));
     } catch (e) {
@@ -328,15 +538,18 @@ class _SettingsSheet extends StatelessWidget {
       builder: (_) => AlertDialog(
         title: const Text('Delete this space?'),
         content: const Text(
-            'This permanently wipes this space, its database and all its media. '
-            'There is no recovery unless you have an exported backup.'),
+          'This permanently wipes this space, its database and all its media. '
+          'There is no recovery unless you have an exported backup.',
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
             style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.error),
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Delete forever'),
           ),
@@ -359,7 +572,10 @@ class _SettingsSheet extends StatelessWidget {
 
   /// Show a blocking progress dialog while [task] runs, tearing it down after.
   Future<T?> _withBusy<T>(
-      BuildContext context, String label, Future<T> Function() task) async {
+    BuildContext context,
+    String label,
+    Future<T> Function() task,
+  ) async {
     final nav = Navigator.of(context, rootNavigator: true);
     showDialog<void>(
       context: context,
@@ -388,6 +604,65 @@ class _BusyDialog extends StatelessWidget {
           Expanded(child: Text(label)),
         ],
       ),
+    );
+  }
+}
+
+/// Collects the existing space password before a startup-protection change.
+/// The manager separately requests a fresh fingerprint and verifies both
+/// factors against the slot, so this dialog never treats the open session as
+/// sufficient proof to weaken protection.
+class _CurrentPasswordDialog extends StatefulWidget {
+  const _CurrentPasswordDialog({required this.enable});
+  final bool enable;
+
+  @override
+  State<_CurrentPasswordDialog> createState() => _CurrentPasswordDialogState();
+}
+
+class _CurrentPasswordDialogState extends State<_CurrentPasswordDialog> {
+  final _password = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _password.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (_password.text.isEmpty) {
+      setState(() => _error = 'Enter your current password');
+      return;
+    }
+    Navigator.pop(context, _password.text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(
+        widget.enable
+            ? 'Confirm password + fingerprint'
+            : 'Restore password + fingerprint',
+      ),
+      content: TextField(
+        controller: _password,
+        autofocus: true,
+        obscureText: true,
+        onSubmitted: (_) => _submit(),
+        decoration: InputDecoration(
+          labelText: 'Current password',
+          errorText: _error,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('Continue')),
+      ],
     );
   }
 }
@@ -459,15 +734,17 @@ class _PassphraseDialogState extends State<_PassphraseDialog> {
             TextField(
               controller: _confirm,
               obscureText: _obscure,
-              decoration:
-                  const InputDecoration(labelText: 'Confirm passphrase'),
+              decoration: const InputDecoration(
+                labelText: 'Confirm passphrase',
+              ),
             ),
         ],
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel')),
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
         FilledButton(onPressed: _submit, child: const Text('OK')),
       ],
     );
@@ -532,7 +809,9 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
             obscureText: true,
             autofocus: true,
             decoration: InputDecoration(
-                labelText: 'Current password', errorText: _error),
+              labelText: 'Current password',
+              errorText: _error,
+            ),
           ),
           TextField(
             controller: _next,
@@ -542,14 +821,17 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
           TextField(
             controller: _confirm,
             obscureText: true,
-            decoration: const InputDecoration(labelText: 'Confirm new password'),
+            decoration: const InputDecoration(
+              labelText: 'Confirm new password',
+            ),
           ),
         ],
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel')),
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
         FilledButton(onPressed: _submit, child: const Text('Change')),
       ],
     );
@@ -632,9 +914,9 @@ class _AppLockSectionState extends State<_AppLockSection> {
         ListTile(
           leading: const Icon(Icons.lock_rounded),
           title: const Text('App Lock (PIN)'),
-          subtitle: Text(hasPin
-              ? 'Enabled — gates locked notes & documents'
-              : 'Not set'),
+          subtitle: Text(
+            hasPin ? 'Enabled — gates locked notes & documents' : 'Not set',
+          ),
           trailing: Icon(hasPin ? Icons.check_circle : Icons.chevron_right),
           onTap: _editPin,
         ),
@@ -686,7 +968,9 @@ class _PinDialogState extends State<_PinDialog> {
     });
 
     if (widget.hasPin) {
-      final result = await PinLock.instance.verify(_currentController.text.trim());
+      final result = await PinLock.instance.verify(
+        _currentController.text.trim(),
+      );
       if (!result.isOk) {
         setState(() {
           _busy = false;

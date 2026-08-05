@@ -42,6 +42,11 @@ class VaultManager {
   // Occupancy is stored OUTSIDE vault.slots (which stays uniformly random) so
   // the on-disk slot file never reveals how many spaces exist.
   static const String _kOccupied = 'vault.occupied';
+  // At most one space can opt into opening without an app-level prompt. The
+  // master key is still wrapped before it is saved; the database and media
+  // files are never converted to plaintext.
+  static const String _kAutoUnlockSlot = 'vault.auto_unlock.slot';
+  static const String _kAutoUnlockMaster = 'vault.auto_unlock.master';
 
   static const String _legacyDbName = 'all_in_one.db';
 
@@ -50,6 +55,92 @@ class VaultManager {
   /// Whether the device can produce the biometric secret. The auth gate uses
   /// this to warn the user before Register/Login.
   Future<bool> biometricAvailable() => BiometricKey.instance.isAvailable();
+
+  /// Whether the currently open real space is the one allowed to auto-unlock.
+  Future<bool> noAuthenticationEnabled() async {
+    final idx = session.slotIndex;
+    if (session.isGuest || idx == null) return false;
+    return (await _autoUnlockSlot()) == idx;
+  }
+
+  /// Verify the current space password plus fingerprint, then make this the
+  /// sole space that may open without an app-level prompt. This changes only
+  /// access to the existing master key; all user data remains encrypted.
+  Future<void> enableNoAuthentication(String password) async {
+    final idx = session.slotIndex;
+    final master = session.masterKey;
+    if (session.isGuest || idx == null || master == null) {
+      throw VaultException('Guest spaces cannot be configured for auto-unlock');
+    }
+    await _verifyCurrentCredentials(idx, password);
+
+    final pepper = await _pepper();
+    final wrapped = await VaultCrypto.aesGcmWrap(master, pepper);
+    try {
+      // Write the key first: a crash before the slot marker leaves no space
+      // auto-unlockable, which is safer than a dangling selected slot.
+      await _secure.write(_kAutoUnlockMaster, _hex(wrapped));
+      await _secure.write(_kAutoUnlockSlot, idx.toString());
+    } finally {
+      VaultCrypto.zero(pepper);
+      VaultCrypto.zero(wrapped);
+    }
+  }
+
+  /// Verify the current credentials and remove this space's auto-unlock
+  /// capability. If another space is selected, this does nothing to it.
+  Future<void> disableNoAuthentication(String password) async {
+    final idx = session.slotIndex;
+    if (session.isGuest || idx == null) {
+      throw VaultException('Guest spaces do not use startup authentication');
+    }
+    await _verifyCurrentCredentials(idx, password);
+    if ((await _autoUnlockSlot()) == idx) {
+      await _clearAutoUnlock();
+    }
+  }
+
+  /// Attempt startup without a password/fingerprint prompt. Returns false when
+  /// no space was selected or the saved key cannot be used, allowing AuthGate
+  /// to show the ordinary login screen.
+  Future<bool> autoUnlock() async {
+    if (session.isUnlocked) return true;
+    final idx = await _autoUnlockSlot();
+    final wrappedHex = await _secure.read(_kAutoUnlockMaster);
+    if (idx == null || wrappedHex == null || wrappedHex.isEmpty) return false;
+
+    Uint8List? pepper;
+    Uint8List? wrapped;
+    Uint8List? master;
+    try {
+      pepper = await _pepper();
+      wrapped = _unhex(wrappedHex);
+      master = await VaultCrypto.aesGcmUnwrap(wrapped, pepper);
+      if (master == null) {
+        await _clearAutoUnlock();
+        return false;
+      }
+      final dbKey = VaultCrypto.dbKeyFromMasterKey(master);
+      await AppDatabase.instance.openSpace(await _spaceDbPath(idx), key: dbKey);
+      await _openMedia(master, await _spaceMediaDir(idx));
+      await _afterUnlock(master, isGuest: false);
+      session.onUnlocked(slotIndex: idx, isGuest: false, masterKey: master);
+      master = null; // VaultSession now owns and wipes this buffer.
+      return true;
+    } catch (_) {
+      // A deleted space, corrupt secure-storage value, or unavailable storage
+      // must never strand the user in a loading state. Fall back to login.
+      await AppDatabase.instance.close();
+      MediaStore.instance.close();
+      PinLock.instance.close();
+      await _clearAutoUnlock();
+      return false;
+    } finally {
+      if (pepper != null) VaultCrypto.zero(pepper);
+      if (wrapped != null) VaultCrypto.zero(wrapped);
+      if (master != null) VaultCrypto.zero(master);
+    }
+  }
 
   // ---- Registration -------------------------------------------------------
 
@@ -62,8 +153,9 @@ class VaultManager {
     }
     // Registration may regenerate a fingerprint-invalidated key so a fresh
     // space is still creatable after the user changes their fingerprints.
-    final bioSecret =
-        await BiometricKey.instance.getBioSecret(recreateOnInvalidation: true);
+    final bioSecret = await BiometricKey.instance.getBioSecret(
+      recreateOnInvalidation: true,
+    );
     final pepper = await _pepper();
 
     final slots = await _slotStore();
@@ -74,7 +166,13 @@ class VaultManager {
     // same password would silently strand it — reachable by neither login (the
     // earlier slot always wins) nor a second register. Try the password against
     // every occupied slot first and bail out before allocating a new one.
-    if (await _passwordUnlocksExisting(password, pepper, bioSecret, slots, occupied)) {
+    if (await _passwordUnlocksExisting(
+      password,
+      pepper,
+      bioSecret,
+      slots,
+      occupied,
+    )) {
       VaultCrypto.zero(bioSecret);
       throw VaultException('A space with this password already exists');
     }
@@ -114,14 +212,25 @@ class VaultManager {
   /// Whether [password] (+ the fingerprint secret) unwraps any currently
   /// occupied slot. Used by [register] to reject a password that already opens a
   /// space. Does not consume the caller's [bioSecret]; the caller zeroes it.
-  Future<bool> _passwordUnlocksExisting(String password, Uint8List pepper,
-      Uint8List bioSecret, SlotStore slots, Set<int> occupied) async {
+  Future<bool> _passwordUnlocksExisting(
+    String password,
+    Uint8List pepper,
+    Uint8List bioSecret,
+    SlotStore slots,
+    Set<int> occupied,
+  ) async {
     for (final i in occupied) {
       final raw = await slots.readSlot(i);
-      final pwKey =
-          await VaultCrypto.argon2id(password, SlotStore.saltOf(raw), pepper);
+      final pwKey = await VaultCrypto.argon2id(
+        password,
+        SlotStore.saltOf(raw),
+        pepper,
+      );
       final kek = await VaultCrypto.hkdf(pwKey, bioSecret);
-      final master = await VaultCrypto.aesGcmUnwrap(SlotStore.wrappedOf(raw), kek);
+      final master = await VaultCrypto.aesGcmUnwrap(
+        SlotStore.wrappedOf(raw),
+        kek,
+      );
       VaultCrypto.zero(pwKey);
       VaultCrypto.zero(kek);
       if (master != null) {
@@ -180,7 +289,10 @@ class VaultManager {
   /// data is re-encrypted. Requires the current password (verified against the
   /// existing slot) and the fingerprint, exactly like login. Not available for
   /// the guest space.
-  Future<void> changePassword(String currentPassword, String newPassword) async {
+  Future<void> changePassword(
+    String currentPassword,
+    String newPassword,
+  ) async {
     final idx = session.slotIndex;
     final master = session.masterKey;
     if (session.isGuest || idx == null || master == null) {
@@ -196,10 +308,16 @@ class VaultManager {
 
     // Verify the current password by unwrapping the existing slot.
     final raw = await slots.readSlot(idx);
-    final oldPwKey =
-        await VaultCrypto.argon2id(currentPassword, SlotStore.saltOf(raw), pepper);
+    final oldPwKey = await VaultCrypto.argon2id(
+      currentPassword,
+      SlotStore.saltOf(raw),
+      pepper,
+    );
     final oldKek = await VaultCrypto.hkdf(oldPwKey, bioSecret);
-    final check = await VaultCrypto.aesGcmUnwrap(SlotStore.wrappedOf(raw), oldKek);
+    final check = await VaultCrypto.aesGcmUnwrap(
+      SlotStore.wrappedOf(raw),
+      oldKek,
+    );
     VaultCrypto.zero(oldPwKey);
     VaultCrypto.zero(oldKek);
     if (check == null) {
@@ -215,6 +333,37 @@ class VaultManager {
     final newWrapped = await VaultCrypto.aesGcmWrap(master, newKek);
     await slots.writeSlot(idx, SlotStore.packSlot(newSalt, newWrapped));
     _zeroAll([newPwKey, newKek, bioSecret]);
+  }
+
+  /// Check [password] against one specific open space while also requiring a
+  /// fresh fingerprint. Keeping this shared avoids a settings action being
+  /// able to weaken startup protection without the same proof required at
+  /// login.
+  Future<void> _verifyCurrentCredentials(int idx, String password) async {
+    if (password.isEmpty) throw VaultException('Enter your current password');
+    final bioSecret = await BiometricKey.instance.getBioSecret();
+    final pepper = await _pepper();
+    Uint8List? pwKey;
+    Uint8List? kek;
+    Uint8List? check;
+    try {
+      final slots = await _slotStore();
+      final raw = await slots.readSlot(idx);
+      pwKey = await VaultCrypto.argon2id(
+        password,
+        SlotStore.saltOf(raw),
+        pepper,
+      );
+      kek = await VaultCrypto.hkdf(pwKey, bioSecret);
+      check = await VaultCrypto.aesGcmUnwrap(SlotStore.wrappedOf(raw), kek);
+      if (check == null) throw VaultException('Incorrect current password');
+    } finally {
+      VaultCrypto.zero(bioSecret);
+      VaultCrypto.zero(pepper);
+      if (pwKey != null) VaultCrypto.zero(pwKey);
+      if (kek != null) VaultCrypto.zero(kek);
+      if (check != null) VaultCrypto.zero(check);
+    }
   }
 
   /// Permanently delete the open real space: securely wipe its DB file + media
@@ -243,6 +392,7 @@ class VaultManager {
     await slots.writeSlot(idx, VaultCrypto.randomBytes(SlotStore.slotBytes));
     final occupied = await _occupied();
     await _setOccupied(occupied..remove(idx));
+    if ((await _autoUnlockSlot()) == idx) await _clearAutoUnlock();
 
     // Resets session state (already-closed DB/media are no-ops) and returns the
     // UI to the auth gate.
@@ -277,8 +427,10 @@ class VaultManager {
   /// [MediaStore] on [mediaDir]. Keeps the key hierarchy for loose media (photos,
   /// attached files) rooted in the same master key that unlocks the DB.
   Future<void> _openMedia(Uint8List masterKey, String mediaDir) async {
-    final mediaKey =
-        await VaultCrypto.deriveSubkey(masterKey, MediaStore.mediaKeyInfo);
+    final mediaKey = await VaultCrypto.deriveSubkey(
+      masterKey,
+      MediaStore.mediaKeyInfo,
+    );
     await MediaStore.instance.open(mediaKey: mediaKey, dir: mediaDir);
   }
 
@@ -286,8 +438,14 @@ class VaultManager {
   /// verifier secret derived from the master key, then (real spaces only) run
   /// the one-time plaintext-PIN and legacy-media migrations. Called once the DB
   /// and media store are open and before the session is published to the UI.
-  Future<void> _afterUnlock(Uint8List masterKey, {required bool isGuest}) async {
-    final pinPepper = await VaultCrypto.deriveSubkey(masterKey, PinLock.pinKeyInfo);
+  Future<void> _afterUnlock(
+    Uint8List masterKey, {
+    required bool isGuest,
+  }) async {
+    final pinPepper = await VaultCrypto.deriveSubkey(
+      masterKey,
+      PinLock.pinKeyInfo,
+    );
     PinLock.instance.open(pinPepper);
     if (isGuest) return;
     await _migrateLegacyPin();
@@ -338,10 +496,7 @@ class VaultManager {
       // subsequent open runs the correct upgrade path (or none) instead.
       final legacyVersion =
           Sqflite.firstIntValue(await db.rawQuery('PRAGMA user_version')) ?? 0;
-      await db.rawQuery(
-        "ATTACH DATABASE ? AS enc KEY ?",
-        [spaceDbPath, dbKey],
-      );
+      await db.rawQuery("ATTACH DATABASE ? AS enc KEY ?", [spaceDbPath, dbKey]);
       await db.rawQuery("SELECT sqlcipher_export('enc')");
       await db.execute("PRAGMA enc.user_version = $legacyVersion");
       await db.execute("DETACH DATABASE enc");
@@ -389,15 +544,21 @@ class VaultManager {
   Future<Set<int>> _occupied() async {
     final s = await _secure.read(_kOccupied);
     if (s == null || s.isEmpty) return <int>{};
-    return s
-        .split(',')
-        .where((e) => e.isNotEmpty)
-        .map(int.parse)
-        .toSet();
+    return s.split(',').where((e) => e.isNotEmpty).map(int.parse).toSet();
   }
 
   Future<void> _setOccupied(Set<int> occupied) async {
     await _secure.write(_kOccupied, occupied.join(','));
+  }
+
+  Future<int?> _autoUnlockSlot() async {
+    final value = await _secure.read(_kAutoUnlockSlot);
+    return value == null ? null : int.tryParse(value);
+  }
+
+  Future<void> _clearAutoUnlock() async {
+    await _secure.delete(_kAutoUnlockSlot);
+    await _secure.delete(_kAutoUnlockMaster);
   }
 
   Future<String> _spaceDbPath(int slotIndex) async {
