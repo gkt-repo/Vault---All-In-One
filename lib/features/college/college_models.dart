@@ -119,3 +119,161 @@ const nitHamirpur = College(
     validPrefixes: ['18', '19', '20', '21', '22', '23', '24', '25'],
   ),
 );
+
+// ─── Result Caching API Models ────────────────────────────────────────────────
+
+class SubjectGrade {
+  final String subjectCode;
+  final String subjectName;
+  final double credits;
+  final String grade;
+  final double gradePoints;
+
+  const SubjectGrade({
+    required this.subjectCode,
+    required this.subjectName,
+    required this.credits,
+    required this.grade,
+    required this.gradePoints,
+  });
+
+  factory SubjectGrade.fromJson(Map<String, dynamic> json) {
+    return SubjectGrade(
+      subjectCode: json['subjectCode'] as String? ?? '',
+      subjectName: json['subjectName'] as String? ?? '',
+      credits: (json['credits'] as num?)?.toDouble() ?? 0.0,
+      grade: json['grade'] as String? ?? '',
+      gradePoints: (json['gradePoints'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'subjectCode': subjectCode,
+    'subjectName': subjectName,
+    'credits': credits,
+    'grade': grade,
+    'gradePoints': gradePoints,
+  };
+}
+
+class SemesterResult {
+  final int semester;
+  final double sgpa;
+  final double cgpa;
+  final List<SubjectGrade> subjects;
+
+  const SemesterResult({
+    required this.semester,
+    required this.sgpa,
+    required this.cgpa,
+    required this.subjects,
+  });
+
+  factory SemesterResult.fromJson(Map<String, dynamic> json) {
+    return SemesterResult(
+      semester: json['semester'] as int? ?? 0,
+      sgpa: (json['sgpa'] as num?)?.toDouble() ?? 0.0,
+      cgpa: (json['cgpa'] as num?)?.toDouble() ?? 0.0,
+      subjects: (json['subjects'] as List<dynamic>?)
+              ?.map((e) => SubjectGrade.fromJson(e as Map<String, dynamic>))
+              .toList() ??
+          const [],
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'semester': semester,
+    'sgpa': sgpa,
+    'cgpa': cgpa,
+    'subjects': subjects.map((e) => e.toJson()).toList(),
+  };
+}
+
+class ResultRanking {
+  final int branchRank;
+  final int batchRank;
+  final int overallRank;
+  final double percentile;
+
+  const ResultRanking({
+    required this.branchRank,
+    required this.batchRank,
+    required this.overallRank,
+    required this.percentile,
+  });
+
+  factory ResultRanking.fromJson(Map<String, dynamic> json) {
+    return ResultRanking(
+      branchRank: json['branchRank'] as int? ?? 0,
+      batchRank: json['batchRank'] as int? ?? 0,
+      overallRank: json['overallRank'] as int? ?? 0,
+      percentile: (json['percentile'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}
+
+class CachedStudentResult {
+  final String rollNo;
+  final String name;
+  final String branch;
+  final String programme;
+  final String batch;
+  final int latestSemester;
+  final double cgpa;
+  final double sgpa;
+  final ResultRanking rankings;
+  final List<SemesterResult> semesterResults;
+
+  const CachedStudentResult({
+    required this.rollNo,
+    required this.name,
+    required this.branch,
+    required this.programme,
+    required this.batch,
+    required this.latestSemester,
+    required this.cgpa,
+    required this.sgpa,
+    required this.rankings,
+    required this.semesterResults,
+  });
+
+  factory CachedStudentResult.fromJson(Map<String, dynamic> json) {
+    return CachedStudentResult(
+      rollNo: json['rollNo'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      branch: json['branch'] as String? ?? '',
+      programme: json['programme'] as String? ?? '',
+      batch: json['batch'] as String? ?? '',
+      latestSemester: json['latestSemester'] as int? ?? 0,
+      cgpa: (json['cgpa'] as num?)?.toDouble() ?? 0.0,
+      sgpa: (json['sgpa'] as num?)?.toDouble() ?? 0.0,
+      rankings: json['rankings'] != null 
+          ? ResultRanking.fromJson(json['rankings'] as Map<String, dynamic>)
+          : const ResultRanking(branchRank: 0, batchRank: 0, overallRank: 0, percentile: 0.0),
+      semesterResults: (json['semesterResults'] as List<dynamic>?)
+              ?.map((e) => SemesterResult.fromJson(e as Map<String, dynamic>))
+              .toList() ??
+          const [],
+    );
+  }
+}
+
+class ResultApiResponse {
+  final bool cached;
+  final String source;
+  final CachedStudentResult? data;
+
+  const ResultApiResponse({
+    required this.cached,
+    required this.source,
+    this.data,
+  });
+
+  factory ResultApiResponse.fromJson(Map<String, dynamic> json) {
+    return ResultApiResponse(
+      cached: json['cached'] as bool? ?? false,
+      source: json['source'] as String? ?? 'UNKNOWN',
+      data: json['data'] != null ? CachedStudentResult.fromJson(json['data'] as Map<String, dynamic>) : null,
+    );
+  }
+}

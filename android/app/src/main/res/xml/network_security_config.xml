@@ -3,5 +3,9 @@
     <!-- The NIT Hamirpur results portal is an official legacy HTTP site. -->
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="true">results.nith.ac.in</domain>
+        <!-- Allow local development endpoints for the backend cache -->
+        <domain includeSubdomains="true">10.0.2.2</domain>
+        <domain includeSubdomains="true">localhost</domain>
+        <domain includeSubdomains="true">127.0.0.1</domain>
     </domain-config>
 </network-security-config>

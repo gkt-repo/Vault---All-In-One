@@ -1,0 +1,105 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Prisma Schema — NIT Hamirpur Result Caching & Analytics System
+//
+// Three normalized tables:
+//   students          → one row per student (latest semester snapshot)
+//   semester_results  → one row per student per semester
+//   subjects          → one row per subject per semester_result
+//
+// Key design choices:
+//   • roll_no is the natural primary key (unique, human-readable, no surrogate)
+//   • roll_no + semester is unique to prevent duplicate semester entries
+//   • created_at / updated_at are on every table for auditing
+//   • Indexes on branch, batch, cgpa for efficient window-function rankings
+// ─────────────────────────────────────────────────────────────────────────────
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// students — one row per unique roll number
+// ─────────────────────────────────────────────────────────────────────────────
+model Student {
+  /// The official roll number (e.g. "21BCE001"). Primary + unique key.
+  rollNo         String           @id @map("roll_no")
+
+  /// Full name as parsed from the result page.
+  name           String
+
+  /// Branch of engineering / programme (e.g. "Civil Engineering").
+  branch         String
+
+  /// Academic programme (e.g. "B.Tech", "M.Tech", "MCA").
+  programme      String
+
+  /// Admission batch (first two digits of roll_no, e.g. "21" for 2021).
+  batch          String
+
+  /// The most recently cached semester number.
+  latestSemester Int              @map("latest_semester")
+
+  /// Cumulative Grade Point Average (latest available).
+  cgpa           Float
+
+  /// Semester Grade Point Average for the latest semester.
+  sgpa           Float
+
+  /// Timestamp when this record was first inserted into the database.
+  createdAt      DateTime         @default(now()) @map("created_at")
+
+  /// Timestamp updated automatically on every upsert.
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  semesterResults SemesterResult[]
+
+  @@index([branch])
+  @@index([batch])
+  @@index([cgpa])
+  @@map("students")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// semester_results — one row per student per semester
+// ─────────────────────────────────────────────────────────────────────────────
+model SemesterResult {
+  id        Int       @id @default(autoincrement())
+  rollNo    String    @map("roll_no")
+  semester  Int
+  sgpa      Float
+  cgpa      Float
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  student  Student   @relation(fields: [rollNo], references: [rollNo], onDelete: Cascade)
+  subjects Subject[]
+
+  /// A student can only have one cached record per semester.
+  @@unique([rollNo, semester])
+  @@index([rollNo])
+  @@map("semester_results")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// subjects — one row per subject per semester_result
+// ─────────────────────────────────────────────────────────────────────────────
+model Subject {
+  id               Int            @id @default(autoincrement())
+  semesterResultId Int            @map("semester_result_id")
+  subjectCode      String         @map("subject_code")
+  subjectName      String         @map("subject_name")
+  credits          Float
+  grade            String
+  gradePoints      Float          @map("grade_points")
+
+  semesterResult SemesterResult @relation(fields: [semesterResultId], references: [id], onDelete: Cascade)
+
+  @@index([semesterResultId])
+  @@map("subjects")
+}

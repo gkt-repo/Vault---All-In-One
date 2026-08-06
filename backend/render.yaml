@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: nith-result-api
+    env: node
+    buildCommand: npm install && npm run build && npm run prisma:generate
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: CORS_ORIGIN
+        value: '*'

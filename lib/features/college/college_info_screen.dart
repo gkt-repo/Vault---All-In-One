@@ -3,6 +3,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'college_models.dart';
 import 'result_lookup.dart';
+import 'result_api_service.dart';
+import 'result_screen.dart';
 import 'result_webview_screen.dart';
 import 'syllabus_screen.dart';
 
@@ -72,15 +74,39 @@ class _CollegeInfoScreenState extends State<CollegeInfoScreen> {
       return;
     }
     if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => ResultWebViewScreen(
-          rollNumber: result.rollNumber,
-          year: result.year,
-          initialUrl: result.officialUrl,
-        ),
-      ),
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()),
     );
+
+    final apiResponse = await ResultApiService.checkCache(result.rollNumber);
+    
+    if (!mounted) return;
+    Navigator.of(context).pop(); // dismiss loading
+
+    if (apiResponse.cached && apiResponse.data != null) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ResultScreen(
+            resultData: apiResponse.data!,
+            year: result.year,
+            officialUrl: result.officialUrl,
+          ),
+        ),
+      );
+    } else {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ResultWebViewScreen(
+            rollNumber: result.rollNumber,
+            year: result.year,
+            initialUrl: result.officialUrl,
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _showResultDialog() async {
