@@ -2,6 +2,7 @@ services:
   - type: web
     name: nith-result-api
     env: node
+    plan: free
     buildCommand: npm install && npm run build && npm run prisma:generate
     startCommand: npm start
     envVars:
