@@ -3,6 +3,7 @@ services:
     name: nith-result-api
     env: node
     plan: free
+    rootDir: backend
     buildCommand: npm install && npm run build && npm run prisma:generate
     startCommand: npm start
     envVars:
