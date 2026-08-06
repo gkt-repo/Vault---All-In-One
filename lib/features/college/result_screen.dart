@@ -283,25 +283,26 @@ class _ResultScreenState extends State<ResultScreen> {
         title: Text('Semester ${sem.semester}'),
         subtitle: Text('SGPA: ${sem.sgpa.toStringAsFixed(2)} | CGPA: ${sem.cgpa.toStringAsFixed(2)}'),
         children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: DataTable(
-              columns: const [
-                DataColumn(label: Text('Code')),
-                DataColumn(label: Text('Subject')),
-                DataColumn(label: Text('Cr')),
-                DataColumn(label: Text('Grade')),
-              ],
-              rows: sem.subjects.map((sub) => DataRow(
-                cells: [
-                  DataCell(Text(sub.subjectCode)),
-                  DataCell(Text(sub.subjectName)),
-                  DataCell(Text(sub.credits.toString())),
-                  DataCell(Text(sub.grade, style: const TextStyle(fontWeight: FontWeight.bold))),
+          if (sem.subjects.isNotEmpty)
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: DataTable(
+                columns: const [
+                  DataColumn(label: Text('Code')),
+                  DataColumn(label: Text('Subject')),
+                  DataColumn(label: Text('Cr')),
+                  DataColumn(label: Text('Grade')),
                 ],
-              )).toList(),
+                rows: sem.subjects.map((sub) => DataRow(
+                  cells: [
+                    DataCell(Text(sub.subjectCode)),
+                    DataCell(Text(sub.subjectName)),
+                    DataCell(Text(sub.credits.toString())),
+                    DataCell(Text(sub.grade, style: const TextStyle(fontWeight: FontWeight.bold))),
+                  ],
+                )).toList(),
+              ),
             ),
-          ),
         ],
       ),
     );

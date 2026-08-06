@@ -677,7 +677,8 @@ class _BillScreenState extends State<BillScreen> {
         b.expenseId = b.amount > 0 ? await _postBorrowLendUpfront(b) : null;
       }
       await NotificationService.instance.cancel(b.notifId);
-      final when = DateTime(next.year, next.month, next.day, 9);
+      final refDate = b.reminderDate != null ? DateTime.fromMillisecondsSinceEpoch(b.reminderDate!) : next;
+      final when = DateTime(refDate.year, refDate.month, refDate.day, 9);
       b.notifId = await NotificationService.instance.schedule(
         title: _reminderTitle(b),
         body: _reminderBody(b),

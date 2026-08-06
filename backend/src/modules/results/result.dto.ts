@@ -99,6 +99,7 @@ export const cacheResultSchema = z.object({
         semester: z.number().int().min(1).max(12),
         sgpa: z.number().min(0).max(10),
         cgpa: z.number().min(0).max(10),
+        subjects: z.array(subjectSchema).optional().default([]),
       })
     )
     .optional(),

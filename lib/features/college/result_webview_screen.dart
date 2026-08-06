@@ -210,38 +210,34 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
             if (semParam) semester = parseInt(semParam) || 0;
           }
 
-          // ── Subjects: detect column positions from header row dynamically ──
-          const subjects = [];
+          // ── Subjects: extract from EVERY semester table ──
+          const allSemestersSubjects = [];
           const allCells = [...document.querySelectorAll('th, td')];
-          // Reverse the array to find the LAST matching header, so we get the latest semester's subjects
-          const headerCell = allCells.slice().reverse().find(th => {
+          // Find all header cells containing "subject code" (identifies a subject table)
+          const headerCells = allCells.filter(th => {
             const t = th.innerText.trim().toLowerCase();
             return t.includes('subject code') || t.includes('course code') ||
                    t.includes('course no') || t.includes('sub. code');
           });
 
-          if (headerCell) {
+          for (const headerCell of headerCells) {
+            const tableSubjects = [];
             const table = headerCell.closest('table');
             if (table) {
-              // Read actual column positions from the header row
               const headerRow = headerCell.closest('tr');
               const hdrs = [...headerRow.querySelectorAll('th, td')].map(h => h.innerText.trim().toLowerCase());
 
-              // Find each column by its header text
               const codeIdx    = hdrs.findIndex(h => h.includes('subject code') || h.includes('course code') || h.includes('sub. code'));
               const nameIdx    = hdrs.findIndex(h => h === 'subject' || h.includes('subject name') || h.includes('course name'));
               const creditsIdx = hdrs.findIndex(h => h === 'sub point' || h.includes('credit') || (h.includes('point') && !h.includes('grade')));
               const gradeIdx   = hdrs.findIndex(h => h === 'grade');
               const gpIdx      = hdrs.findIndex(h => h === 'sub gp' || h === 'grade point' || (h.includes('gp') && !h.includes('cgp')));
 
-              // Fallbacks match observed layout: # | Subject | Subject Code | Sub Point | Grade | Sub GP
               const ci  = codeIdx    >= 0 ? codeIdx    : 2;
               const ni  = nameIdx    >= 0 ? nameIdx    : 1;
               const pi  = creditsIdx >= 0 ? creditsIdx : 3;
               const gi  = gradeIdx   >= 0 ? gradeIdx   : 4;
               const gpi = gpIdx      >= 0 ? gpIdx      : 5;
-
-              console.log('Column indices → code:' + ci + ' name:' + ni + ' credits:' + pi + ' grade:' + gi + ' gp:' + gpi);
 
               const rows = [...table.querySelectorAll('tr')];
               for (let i = 1; i < rows.length; i++) {
@@ -249,9 +245,8 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
                 if (cells.length > Math.max(ci, ni, gi)) {
                   const code  = cells[ci]?.innerText.trim() || '';
                   const sname = cells[ni]?.innerText.trim() || '';
-                  // Skip blank rows and accidental header repeats
                   if (code && sname && !/^(subject|course|#|sl\.?\s*no)/i.test(code)) {
-                    subjects.push({
+                    tableSubjects.push({
                       subjectCode: code,
                       subjectName: sname,
                       credits:     parseFloat(cells[pi]?.innerText.trim()) || 0,
@@ -262,7 +257,11 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
                 }
               }
             }
+            allSemestersSubjects.push(tableSubjects);
           }
+          
+          // The subjects for the current (latest) semester are in the last table
+          const subjects = allSemestersSubjects.length > 0 ? allSemestersSubjects[allSemestersSubjects.length - 1] : [];
 
           // ── Mathematical Fallback for SGPA ──
           // If the page doesn't have SGPA in an extractable format, we can compute it perfectly
@@ -305,7 +304,9 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
               pastSemesters.push({
                 semester: i + 1,
                 cgpa: allCgpiValues[i],
-                sgpa: allSgpiValues[i]
+                sgpa: allSgpiValues[i],
+                // Assign the corresponding subject table if it exists
+                subjects: i < allSemestersSubjects.length ? allSemestersSubjects[i] : []
               });
             }
             

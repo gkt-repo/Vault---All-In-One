@@ -150,7 +150,7 @@ export const resultRepository = {
         },
       });
 
-      // 2. Upsert the semester_result row
+      // 2. Upsert the semester_result row (current semester)
       const semesterResult = await tx.semesterResult.upsert({
         where: {
           rollNo_semester: { rollNo: dto.rollNo, semester: dto.semester },
@@ -167,29 +167,7 @@ export const resultRepository = {
         },
       });
 
-      // 3. Upsert past dummy semesters if provided
-      if (dto.pastSemesters && dto.pastSemesters.length > 0) {
-        for (const ps of dto.pastSemesters) {
-          if (ps.semester === dto.semester) continue; // Already upserted above
-          await tx.semesterResult.upsert({
-            where: {
-              rollNo_semester: { rollNo: dto.rollNo, semester: ps.semester },
-            },
-            create: {
-              rollNo:   dto.rollNo,
-              semester: ps.semester,
-              sgpa:     ps.sgpa,
-              cgpa:     ps.cgpa,
-            },
-            update: {
-              sgpa: ps.sgpa,
-              cgpa: ps.cgpa,
-            },
-          });
-        }
-      }
-
-      // 4. Clear old subjects for THIS specific semester and insert the fresh ones
+      // Clear old subjects for THIS specific semester and insert the fresh ones
       await tx.subject.deleteMany({
         where: { semesterResultId: semesterResult.id },
       });
@@ -205,6 +183,46 @@ export const resultRepository = {
             gradePoints:      sub.gradePoints,
           })),
         });
+      }
+
+      // 3. Upsert past semesters if provided
+      if (dto.pastSemesters && dto.pastSemesters.length > 0) {
+        for (const ps of dto.pastSemesters) {
+          if (ps.semester === dto.semester) continue; // Already upserted above
+          const psResult = await tx.semesterResult.upsert({
+            where: {
+              rollNo_semester: { rollNo: dto.rollNo, semester: ps.semester },
+            },
+            create: {
+              rollNo:   dto.rollNo,
+              semester: ps.semester,
+              sgpa:     ps.sgpa,
+              cgpa:     ps.cgpa,
+            },
+            update: {
+              sgpa: ps.sgpa,
+              cgpa: ps.cgpa,
+            },
+          });
+
+          // Clear old subjects and insert new ones for this past semester
+          await tx.subject.deleteMany({
+            where: { semesterResultId: psResult.id },
+          });
+
+          if (ps.subjects && ps.subjects.length > 0) {
+            await tx.subject.createMany({
+              data: ps.subjects.map((sub) => ({
+                semesterResultId: psResult.id,
+                subjectCode:      sub.subjectCode,
+                subjectName:      sub.subjectName,
+                credits:          sub.credits,
+                grade:            sub.grade,
+                gradePoints:      sub.gradePoints,
+              })),
+            });
+          }
+        }
       }
     });
   },
