@@ -20,27 +20,58 @@ class AttendanceProvider extends ChangeNotifier {
   List<AttEntry> entries = [];
   bool loading = true;
 
+  Map<String, AttendanceStats>? _statsCache;
+  AttendanceStats? _overallStatsCache;
+  Map<String, List<AttEntry>>? _entriesBySubjectCache;
+
   Future<void> load() async {
     subjects = await _subjectDao.all(orderBy: 'name COLLATE NOCASE');
     entries = await _entryDao.all(orderBy: 'createdAt');
+    _statsCache = null;
+    _overallStatsCache = null;
+    _entriesBySubjectCache = null;
     loading = false;
     notifyListeners();
+  }
+
+  void _buildCache() {
+    if (_statsCache != null) return;
+    _overallStatsCache = AttendanceStats.of(entries);
+    _entriesBySubjectCache = {};
+    for (final e in entries) {
+      (_entriesBySubjectCache![e.subjectId] ??= []).add(e);
+    }
+    _statsCache = {};
+    for (final s in subjects) {
+      _statsCache![s.id] = AttendanceStats.of(_entriesBySubjectCache![s.id] ?? []);
+    }
   }
 
   AttSubject? subjectById(String id) =>
       subjects.where((s) => s.id == id).firstOrNull;
 
-  List<AttEntry> entriesFor(String subjectId) =>
-      entries.where((e) => e.subjectId == subjectId).toList();
+  /// Returns subjects scheduled for [weekday] (1=Monday … 7=Sunday).
+  /// Subjects with no days set appear on every day.
+  List<AttSubject> subjectsForDay(int weekday) =>
+      subjects.where((s) => s.isScheduledOn(weekday)).toList();
 
-  List<AttEntry> entriesOn(String subjectId, int dateKey) => entries
-      .where((e) => e.subjectId == subjectId && e.dateKey == dateKey)
-      .toList();
+  List<AttEntry> entriesFor(String subjectId) {
+    _buildCache();
+    return _entriesBySubjectCache![subjectId] ?? [];
+  }
 
-  AttendanceStats statsFor(String subjectId) =>
-      AttendanceStats.of(entriesFor(subjectId));
+  List<AttEntry> entriesOn(String subjectId, int dateKey) =>
+      entriesFor(subjectId).where((e) => e.dateKey == dateKey).toList();
 
-  AttendanceStats get overallStats => AttendanceStats.of(entries);
+  AttendanceStats statsFor(String subjectId) {
+    _buildCache();
+    return _statsCache![subjectId] ?? AttendanceStats.of([]);
+  }
+
+  AttendanceStats get overallStats {
+    _buildCache();
+    return _overallStatsCache!;
+  }
 
   Future<void> addSubject(AttSubject s) async {
     await _subjectDao.upsert(s);

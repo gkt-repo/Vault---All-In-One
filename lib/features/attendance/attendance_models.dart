@@ -33,19 +33,46 @@ class AttSubject {
   int? color;
   final int createdAt;
 
-  AttSubject({String? id, required this.name, this.color, int? createdAt})
-      : id = id ?? newId(),
-        createdAt = createdAt ?? DateTime.now().millisecondsSinceEpoch;
+  /// Weekdays this subject is scheduled on (1=Monday … 7=Sunday).
+  /// An empty list means the subject appears every day (no restriction).
+  List<int> scheduledDays;
 
-  Map<String, Object?> toMap() =>
-      {'id': id, 'name': name, 'color': color, 'createdAt': createdAt};
+  AttSubject({
+    String? id,
+    required this.name,
+    this.color,
+    int? createdAt,
+    List<int>? scheduledDays,
+  })  : id = id ?? newId(),
+        createdAt = createdAt ?? DateTime.now().millisecondsSinceEpoch,
+        scheduledDays = scheduledDays ?? [];
 
-  factory AttSubject.fromMap(Map<String, Object?> m) => AttSubject(
-        id: m['id'] as String,
-        name: m['name'] as String,
-        color: m['color'] as int?,
-        createdAt: m['createdAt'] as int? ?? 0,
-      );
+  /// Returns true when this subject should appear on [weekday] (1=Mon…7=Sun).
+  bool isScheduledOn(int weekday) =>
+      scheduledDays.isEmpty || scheduledDays.contains(weekday);
+
+  Map<String, Object?> toMap() => {
+        'id': id,
+        'name': name,
+        'color': color,
+        'createdAt': createdAt,
+        'scheduledDays':
+            scheduledDays.isEmpty ? '' : scheduledDays.join(','),
+      };
+
+  factory AttSubject.fromMap(Map<String, Object?> m) {
+    final raw = m['scheduledDays'] as String? ?? '';
+    final days = raw.isEmpty
+        ? <int>[]
+        : raw.split(',').map(int.parse).toList();
+    return AttSubject(
+      id: m['id'] as String,
+      name: m['name'] as String,
+      color: m['color'] as int?,
+      createdAt: m['createdAt'] as int? ?? 0,
+      scheduledDays: days,
+    );
+  }
 }
 
 class AttEntry {

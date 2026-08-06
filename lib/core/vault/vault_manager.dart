@@ -289,6 +289,18 @@ class VaultManager {
   /// data is re-encrypted. Requires the current password (verified against the
   /// existing slot) and the fingerprint, exactly like login. Not available for
   /// the guest space.
+  /// Verify the password of the currently open space.
+  Future<bool> verifyPassword(String password) async {
+    final idx = session.slotIndex;
+    if (idx == null) return false;
+    try {
+      await _verifyCurrentCredentials(idx, password);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> changePassword(
     String currentPassword,
     String newPassword,

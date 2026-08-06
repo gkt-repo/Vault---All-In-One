@@ -16,7 +16,7 @@ class AppDatabase {
   AppDatabase._();
   static final AppDatabase instance = AppDatabase._();
 
-  static const int _dbVersion = 9;
+  static const int _dbVersion = 11;
 
   Database? _db;
 
@@ -191,6 +191,16 @@ class AppDatabase {
       '''UPDATE bill_payment SET type = 'Lend'
           WHERE type = 'Renter' ''',
     ],
+    // v10: Attendance Tracker — add scheduledDays column to att_subject so
+    // subjects can be pinned to specific weekdays (1=Monday…7=Sunday).
+    // An empty string means the subject appears every day (no restriction).
+    10: [
+      "ALTER TABLE att_subject ADD COLUMN scheduledDays TEXT NOT NULL DEFAULT ''",
+    ],
+    // v11: Add custom reminder date for bills.
+    11: [
+      'ALTER TABLE bill ADD COLUMN reminderDate INTEGER',
+    ],
   };
 
   /// The complete schema at version 1.
@@ -296,6 +306,7 @@ class AppDatabase {
         type TEXT,
         amount REAL NOT NULL DEFAULT 0,
         dueDate INTEGER NOT NULL,
+        reminderDate INTEGER,
         repeatEvery TEXT,
         paid INTEGER NOT NULL DEFAULT 0,
         notifId INTEGER,
@@ -463,11 +474,12 @@ class AppDatabase {
         value TEXT
       )''',
 
-    // ---- Attendance Tracker (added v7) ----
+    // ---- Attendance Tracker (added v7, scheduledDays added v10) ----
     '''CREATE TABLE att_subject(
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         color INTEGER,
+        scheduledDays TEXT NOT NULL DEFAULT '',
         createdAt INTEGER NOT NULL
       )''',
     '''CREATE TABLE att_entry(

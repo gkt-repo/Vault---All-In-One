@@ -8,6 +8,7 @@ import 'package:in_app_update/in_app_update.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'core/backup/auto_backup_manager.dart';
 import 'core/notifications/notification_service.dart';
 import 'core/settings/settings_provider.dart';
 import 'core/shortcuts/feature_shortcut_controller.dart';
@@ -97,6 +98,10 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
   void _onSessionChanged() {
     if (_session.isUnlocked) {
       _startIdleWatch();
+      if (!_session.isGuest) {
+        // ignore: unawaited_futures
+        AutoBackupManager.checkAndRun(widget.settings);
+      }
     } else {
       _idleTimer?.cancel();
       _idleTimer = null;

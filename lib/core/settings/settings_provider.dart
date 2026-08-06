@@ -13,6 +13,9 @@ class SettingsProvider extends ChangeNotifier {
   static const _kTheme = 'settings.themeMode';
   static const _kCurrency = 'settings.currency';
   static const _kScreenshotProtection = 'settings.screenshotProtection';
+  static const _kAttendanceReminder = 'settings.attendanceReminder';
+  static const _kCloudBackupSchedule = 'backup.cloudSchedule';
+  static const _kLastCloudBackupMs = 'backup.lastCloudBackupMs';
   static const MethodChannel _screenChannel =
       MethodChannel('com.gulshan.allinone/screen_security');
 
@@ -71,5 +74,56 @@ class SettingsProvider extends ChangeNotifier {
     } catch (_) {
       // Ignore native-channel failures during startup before the engine is ready.
     }
+  }
+
+  /// Whether the daily 5 PM attendance reminder is enabled.
+  bool get attendanceReminder =>
+      _prefs.getBool(_kAttendanceReminder) ?? true;
+
+  set attendanceReminder(bool value) {
+    _prefs.setBool(_kAttendanceReminder, value);
+    notifyListeners();
+  }
+
+  // ---- Cloud backup schedule -----------------------------------------------
+
+  /// One of: 'none', 'daily', 'weekly', 'monthly'.
+  String get cloudBackupSchedule =>
+      _prefs.getString(_kCloudBackupSchedule) ?? 'none';
+
+  set cloudBackupSchedule(String value) {
+    _prefs.setString(_kCloudBackupSchedule, value);
+    notifyListeners();
+  }
+
+  /// Timestamp of the last successful cloud backup, or null if never backed up.
+  DateTime? get lastCloudBackupTime {
+    final ms = _prefs.getInt(_kLastCloudBackupMs);
+    return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
+  set lastCloudBackupTime(DateTime? value) {
+    if (value == null) {
+      _prefs.remove(_kLastCloudBackupMs);
+    } else {
+      _prefs.setInt(_kLastCloudBackupMs, value.millisecondsSinceEpoch);
+    }
+    notifyListeners();
+  }
+
+  /// Returns true if a scheduled cloud backup is due.
+  bool get isCloudBackupDue {
+    final schedule = cloudBackupSchedule;
+    if (schedule == 'none') return false;
+    final last = lastCloudBackupTime;
+    if (last == null) return true; // Never backed up — always due.
+    final now = DateTime.now();
+    final diff = now.difference(last);
+    return switch (schedule) {
+      'daily' => diff.inHours >= 24,
+      'weekly' => diff.inDays >= 7,
+      'monthly' => diff.inDays >= 30,
+      _ => false,
+    };
   }
 }

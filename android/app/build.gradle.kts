@@ -20,6 +20,7 @@ android {
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
+
     compileOptions {
         // Required by flutter_local_notifications (Java 8+ time APIs on old devices).
         isCoreLibraryDesugaringEnabled = true
@@ -82,7 +83,7 @@ flutter {
 }
 
 dependencies {
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
     // BiometricPrompt for the fingerprint-bound Keystore key (vault 2FA).
     implementation("androidx.biometric:biometric:1.1.0")
 }

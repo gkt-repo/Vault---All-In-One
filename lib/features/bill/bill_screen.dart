@@ -65,6 +65,7 @@ class Bill {
   String? type;
   double amount;
   int dueDate;
+  int? reminderDate;
   String? repeatEvery; // null | 'monthly' | 'yearly'
   bool paid;
   int? notifId;
@@ -80,6 +81,7 @@ class Bill {
     this.type,
     this.amount = 0,
     required this.dueDate,
+    this.reminderDate,
     this.repeatEvery,
     this.paid = false,
     this.notifId,
@@ -93,6 +95,7 @@ class Bill {
     'type': type,
     'amount': amount,
     'dueDate': dueDate,
+    'reminderDate': reminderDate,
     'repeatEvery': repeatEvery,
     'paid': paid ? 1 : 0,
     'notifId': notifId,
@@ -106,6 +109,7 @@ class Bill {
     type: m['type'] as String?,
     amount: (m['amount'] as num).toDouble(),
     dueDate: m['dueDate'] as int,
+    reminderDate: m['reminderDate'] as int?,
     repeatEvery: m['repeatEvery'] as String?,
     paid: (m['paid'] as int? ?? 0) == 1,
     notifId: m['notifId'] as int?,
@@ -635,7 +639,8 @@ class _BillScreenState extends State<BillScreen> {
     b.paid = false;
     await NotificationService.instance.cancel(b.notifId);
     final due = DateTime.fromMillisecondsSinceEpoch(b.dueDate);
-    final when = DateTime(due.year, due.month, due.day, 9);
+    final refDate = b.reminderDate != null ? DateTime.fromMillisecondsSinceEpoch(b.reminderDate!) : due;
+    final when = DateTime(refDate.year, refDate.month, refDate.day, 9);
     b.notifId = await NotificationService.instance.schedule(
       title: _reminderTitle(b),
       body: _reminderBody(b),
@@ -656,6 +661,12 @@ class _BillScreenState extends State<BillScreen> {
         DateTime.fromMillisecondsSinceEpoch(b.dueDate),
         b.repeatEvery!,
       );
+      if (b.reminderDate != null) {
+        final currentDue = DateTime.fromMillisecondsSinceEpoch(b.dueDate);
+        final currentReminder = DateTime.fromMillisecondsSinceEpoch(b.reminderDate!);
+        final diff = currentDue.difference(currentReminder);
+        b.reminderDate = next.subtract(diff).millisecondsSinceEpoch;
+      }
       b
         ..dueDate = next.millisecondsSinceEpoch
         ..paid = false;
@@ -1190,7 +1201,8 @@ class _BillScreenState extends State<BillScreen> {
           b.notifId = null;
           if (!b.paid) {
             final due = DateTime.fromMillisecondsSinceEpoch(b.dueDate);
-            final when = DateTime(due.year, due.month, due.day, 9);
+            final refDate = b.reminderDate != null ? DateTime.fromMillisecondsSinceEpoch(b.reminderDate!) : due;
+            final when = DateTime(refDate.year, refDate.month, refDate.day, 9);
             b.notifId = await NotificationService.instance.schedule(
               title: _reminderTitle(b),
               body: _reminderBody(b),
@@ -1261,6 +1273,7 @@ class _BillSheetState extends State<_BillSheet> {
   // via this key (didChange) or the field keeps displaying its old value.
   final _typeField = GlobalKey<FormFieldState<String>>();
   late DateTime _due = DateTime.fromMillisecondsSinceEpoch(widget.bill.dueDate);
+  late DateTime? _reminder = widget.bill.reminderDate != null ? DateTime.fromMillisecondsSinceEpoch(widget.bill.reminderDate!) : null;
   late String? _repeat = widget.bill.repeatEvery;
   late String? _walletId =
       widget.bill.walletId ?? widget.wallets.firstOrNull?.id;
@@ -1507,6 +1520,33 @@ class _BillSheetState extends State<_BillSheet> {
                 ),
               ],
             ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Reminder Date: ${_reminder != null ? Fmt.date(_reminder!) : 'Same as due date'}',
+                  ),
+                ),
+                if (_reminder != null)
+                  IconButton(
+                    icon: const Icon(Icons.clear, size: 18),
+                    onPressed: () => setState(() => _reminder = null),
+                  ),
+                TextButton.icon(
+                  icon: const Icon(Icons.calendar_today, size: 18),
+                  label: const Text('Set'),
+                  onPressed: () async {
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: _reminder ?? _due,
+                      firstDate: DateTime(2000),
+                      lastDate: DateTime(2100),
+                    );
+                    if (picked != null) setState(() => _reminder = picked);
+                  },
+                ),
+              ],
+            ),
             DropdownButtonFormField<String?>(
               initialValue: _repeat,
               decoration: const InputDecoration(labelText: 'Repeat'),
@@ -1599,6 +1639,7 @@ class _BillSheetState extends State<_BillSheet> {
                   ..type = _type
                   ..amount = double.tryParse(_amount.text) ?? 0
                   ..dueDate = _due.millisecondsSinceEpoch
+                  ..reminderDate = _reminder?.millisecondsSinceEpoch
                   ..repeatEvery = _repeat
                   ..walletId = _walletId
                   ..note = _note.text.trim();

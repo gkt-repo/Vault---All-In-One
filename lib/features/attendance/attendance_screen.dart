@@ -3,7 +3,10 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/notifications/notification_service.dart';
+import '../../core/settings/settings_provider.dart';
 import '../../core/widgets/empty_state.dart';
+import '../../core/widgets/keep_alive_page.dart';
 import 'attendance_models.dart';
 import 'attendance_provider.dart';
 import 'subject_calendar_screen.dart';
@@ -18,8 +21,27 @@ const _subjectColors = [
   0xFF00838F,
 ];
 
-class AttendanceScreen extends StatelessWidget {
+const _dayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+class AttendanceScreen extends StatefulWidget {
   const AttendanceScreen({super.key});
+
+  @override
+  State<AttendanceScreen> createState() => _AttendanceScreenState();
+}
+
+class _AttendanceScreenState extends State<AttendanceScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // Schedule (or cancel) the 5 PM reminder based on the saved preference.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final settings = context.read<SettingsProvider>();
+      if (settings.attendanceReminder) {
+        NotificationService.instance.scheduleAttendanceReminder();
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -36,30 +58,103 @@ class _AttendanceView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.watch<AttendanceProvider>();
-    return Scaffold(
-      appBar: AppBar(title: const Text('Attendance Tracker')),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showAddMenu(context, p),
-        icon: const Icon(Icons.add),
-        label: const Text('Add'),
-      ),
-      body: p.loading
-          ? const Center(child: CircularProgressIndicator())
-          : p.subjects.isEmpty
-          ? const EmptyState(
-              icon: Icons.fact_check_outlined,
-              title: 'No subjects yet',
-              subtitle:
-                  'Add your subjects, then tap one to mark attendance on its calendar.',
-            )
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-              children: [
-                if (p.overallStats.held > 0) _overallCard(context, p),
-                ...p.subjects.map((s) => _subjectCard(context, p, s)),
-              ],
+    final settings = context.watch<SettingsProvider>();
+    final reminderOn = settings.attendanceReminder;
+    final today = DateTime.now().weekday; // 1=Monday…7=Sunday
+    final todaySubjects = p.subjectsForDay(today);
+
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Attendance Tracker'),
+          actions: [
+            IconButton(
+              tooltip: reminderOn
+                  ? 'Daily 5 PM reminder is ON'
+                  : 'Daily 5 PM reminder is OFF',
+              icon: Icon(
+                reminderOn
+                    ? Icons.notifications_active_rounded
+                    : Icons.notifications_off_outlined,
+                color: reminderOn
+                    ? Theme.of(context).colorScheme.primary
+                    : null,
+              ),
+              onPressed: () => _toggleReminder(context, settings, reminderOn),
             ),
+          ],
+          bottom: const TabBar(
+            tabs: [
+              Tab(text: 'Today'),
+              Tab(text: 'All Subjects'),
+            ],
+          ),
+        ),
+        floatingActionButton: FloatingActionButton.extended(
+          onPressed: () => _showAddMenu(context, p),
+          icon: const Icon(Icons.add),
+          label: const Text('Add'),
+        ),
+        body: p.loading
+            ? const Center(child: CircularProgressIndicator())
+            : TabBarView(
+                children: [
+                  // ─── TODAY tab ─────────────────────────────────────────────
+                  KeepAlivePage(
+                    child: _SubjectList(
+                      subjects: todaySubjects,
+                      provider: p,
+                      emptyIcon: Icons.today_outlined,
+                      emptyTitle: 'No classes today',
+                      emptySubtitle:
+                          'No subjects are scheduled for ${_dayLabels[today - 1]}. '
+                          'Edit a subject to add this day, or check All Subjects.',
+                      showOverall: false,
+                    ),
+                  ),
+                  // ─── ALL SUBJECTS tab ──────────────────────────────────────
+                  KeepAlivePage(
+                    child: _SubjectList(
+                      subjects: p.subjects,
+                      provider: p,
+                      emptyIcon: Icons.fact_check_outlined,
+                      emptyTitle: 'No subjects yet',
+                      emptySubtitle:
+                          'Add your subjects, then tap one to mark attendance on its calendar.',
+                      showOverall: true,
+                    ),
+                  ),
+                ],
+              ),
+      ),
     );
+  }
+
+  Future<void> _toggleReminder(
+    BuildContext context,
+    SettingsProvider settings,
+    bool current,
+  ) async {
+    final newVal = !current;
+    settings.attendanceReminder = newVal;
+    if (newVal) {
+      await NotificationService.instance.scheduleAttendanceReminder();
+    } else {
+      await NotificationService.instance.cancelAttendanceReminder();
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            newVal
+                ? '🔔 5 PM attendance reminder enabled'
+                : '🔕 5 PM attendance reminder disabled',
+          ),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
   }
 
   Future<void> _showAddMenu(BuildContext context, AttendanceProvider p) async {
@@ -256,6 +351,183 @@ class _AttendanceView extends StatelessWidget {
     }
   }
 
+  Future<void> _editSubject(
+    BuildContext context,
+    AttendanceProvider p, {
+    AttSubject? existing,
+  }) async {
+    final name = TextEditingController(text: existing?.name ?? '');
+    var color = existing?.color ?? _subjectColors.first;
+    var selectedDays = List<int>.from(existing?.scheduledDays ?? []);
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (context, setD) => AlertDialog(
+          title: Text(existing == null ? 'New subject' : 'Edit subject'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: name,
+                  autofocus: true,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration:
+                      const InputDecoration(labelText: 'Subject name'),
+                ),
+                const SizedBox(height: 16),
+                // ── Colour picker ──────────────────────────────────────
+                Wrap(
+                  spacing: 8,
+                  children: _subjectColors
+                      .map(
+                        (c) => GestureDetector(
+                          onTap: () => setD(() => color = c),
+                          child: CircleAvatar(
+                            backgroundColor: Color(c),
+                            radius: 14,
+                            child: color == c
+                                ? const Icon(
+                                    Icons.check,
+                                    size: 16,
+                                    color: Colors.white,
+                                  )
+                                : null,
+                          ),
+                        ),
+                      )
+                      .toList(),
+                ),
+                const SizedBox(height: 20),
+                // ── Day picker ─────────────────────────────────────────
+                Text(
+                  'Schedule days',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  selectedDays.isEmpty
+                      ? 'Shown every day'
+                      : 'Only on selected days',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: List.generate(7, (i) {
+                    final day = i + 1; // 1=Mon … 7=Sun
+                    final isSelected = selectedDays.contains(day);
+                    return FilterChip(
+                      label: Text(_dayLabels[i]),
+                      selected: isSelected,
+                      onSelected: (on) => setD(() {
+                        if (on) {
+                          selectedDays.add(day);
+                        } else {
+                          selectedDays.remove(day);
+                        }
+                      }),
+                    );
+                  }),
+                ),
+                const SizedBox(height: 4),
+                // "Clear all days" shortcut
+                if (selectedDays.isNotEmpty)
+                  TextButton.icon(
+                    onPressed: () => setD(() => selectedDays.clear()),
+                    icon: const Icon(Icons.clear_all, size: 16),
+                    label: const Text('Show every day'),
+                    style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(existing == null ? 'Add' : 'Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || name.text.trim().isEmpty) return;
+    if (existing == null) {
+      await p.addSubject(
+        AttSubject(
+          name: name.text.trim(),
+          color: color,
+          scheduledDays: selectedDays,
+        ),
+      );
+    } else {
+      existing
+        ..name = name.text.trim()
+        ..color = color
+        ..scheduledDays = selectedDays;
+      await p.updateSubject(existing);
+    }
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Shared subject list widget used by both tabs
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _SubjectList extends StatelessWidget {
+  const _SubjectList({
+    required this.subjects,
+    required this.provider,
+    required this.emptyIcon,
+    required this.emptyTitle,
+    required this.emptySubtitle,
+    required this.showOverall,
+  });
+
+  final List<AttSubject> subjects;
+  final AttendanceProvider provider;
+  final IconData emptyIcon;
+  final String emptyTitle;
+  final String emptySubtitle;
+  final bool showOverall;
+
+  @override
+  Widget build(BuildContext context) {
+    if (subjects.isEmpty) {
+      return EmptyState(
+        icon: emptyIcon,
+        title: emptyTitle,
+        subtitle: emptySubtitle,
+      );
+    }
+    final hasOverall = showOverall && provider.overallStats.held > 0;
+    final itemCount = subjects.length + (hasOverall ? 1 : 0);
+
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+      itemCount: itemCount,
+      itemBuilder: (context, index) {
+        if (hasOverall && index == 0) {
+          return _overallCard(context, provider);
+        }
+        final subjectIndex = hasOverall ? index - 1 : index;
+        return _subjectCard(context, provider, subjects[subjectIndex]);
+      },
+    );
+  }
+
   Widget _overallCard(BuildContext context, AttendanceProvider p) {
     final stats = p.overallStats;
     final percent = stats.percent!;
@@ -305,6 +577,12 @@ class _AttendanceView extends StatelessWidget {
     final stats = p.statsFor(s.id);
     final percent = stats.percent;
     final color = Color(s.color ?? _subjectColors.first);
+
+    // Build a compact day badge string (e.g. "Mon Wed Fri")
+    final dayBadge = s.scheduledDays.isEmpty
+        ? 'Every day'
+        : s.scheduledDays.map((d) => _dayLabels[d - 1]).join(' · ');
+
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       clipBehavior: Clip.antiAlias,
@@ -345,6 +623,15 @@ class _AttendanceView extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                         fontSize: 15,
                       ),
+                    ),
+                    const SizedBox(height: 2),
+                    // Day schedule badge
+                    Text(
+                      dayBadge,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context).colorScheme.primary,
+                            fontSize: 11,
+                          ),
                     ),
                     const SizedBox(height: 3),
                     Text(
@@ -400,8 +687,15 @@ class _AttendanceView extends StatelessWidget {
                 ),
               PopupMenuButton<String>(
                 onSelected: (v) {
-                  if (v == 'edit') _editSubject(context, p, existing: s);
-                  if (v == 'delete') _confirmDelete(context, p, s);
+                  if (v == 'edit') {
+                    // Need access to the _AttendanceView's _editSubject —
+                    // call it through a shared static helper captured via closure.
+                    _AttendanceViewHelper.editSubject(context, p,
+                        existing: s);
+                  }
+                  if (v == 'delete') {
+                    _AttendanceViewHelper.confirmDelete(context, p, s);
+                  }
                 },
                 itemBuilder: (_) => const [
                   PopupMenuItem(value: 'edit', child: Text('Edit')),
@@ -461,51 +755,108 @@ class _AttendanceView extends StatelessWidget {
       await p.addEntry(subject.id, dateKeyOf(DateTime.now()), status);
     }
   }
+}
 
-  Future<void> _editSubject(
+// ─────────────────────────────────────────────────────────────────────────────
+// Static helpers so _SubjectList can invoke dialogs defined in _AttendanceView
+// ─────────────────────────────────────────────────────────────────────────────
+
+abstract class _AttendanceViewHelper {
+  static Future<void> editSubject(
     BuildContext context,
     AttendanceProvider p, {
     AttSubject? existing,
   }) async {
     final name = TextEditingController(text: existing?.name ?? '');
     var color = existing?.color ?? _subjectColors.first;
+    var selectedDays = List<int>.from(existing?.scheduledDays ?? []);
+
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => StatefulBuilder(
         builder: (context, setD) => AlertDialog(
           title: Text(existing == null ? 'New subject' : 'Edit subject'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: name,
-                autofocus: true,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(labelText: 'Subject name'),
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                children: _subjectColors
-                    .map(
-                      (c) => GestureDetector(
-                        onTap: () => setD(() => color = c),
-                        child: CircleAvatar(
-                          backgroundColor: Color(c),
-                          radius: 14,
-                          child: color == c
-                              ? const Icon(
-                                  Icons.check,
-                                  size: 16,
-                                  color: Colors.white,
-                                )
-                              : null,
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: name,
+                  autofocus: true,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration:
+                      const InputDecoration(labelText: 'Subject name'),
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 8,
+                  children: _subjectColors
+                      .map(
+                        (c) => GestureDetector(
+                          onTap: () => setD(() => color = c),
+                          child: CircleAvatar(
+                            backgroundColor: Color(c),
+                            radius: 14,
+                            child: color == c
+                                ? const Icon(
+                                    Icons.check,
+                                    size: 16,
+                                    color: Colors.white,
+                                  )
+                                : null,
+                          ),
                         ),
+                      )
+                      .toList(),
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  'Schedule days',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  selectedDays.isEmpty
+                      ? 'Shown every day'
+                      : 'Only on selected days',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
                       ),
-                    )
-                    .toList(),
-              ),
-            ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: List.generate(7, (i) {
+                    final day = i + 1;
+                    final isSelected = selectedDays.contains(day);
+                    return FilterChip(
+                      label: Text(_dayLabels[i]),
+                      selected: isSelected,
+                      onSelected: (on) => setD(() {
+                        if (on) {
+                          selectedDays.add(day);
+                        } else {
+                          selectedDays.remove(day);
+                        }
+                      }),
+                    );
+                  }),
+                ),
+                const SizedBox(height: 4),
+                if (selectedDays.isNotEmpty)
+                  TextButton.icon(
+                    onPressed: () => setD(() => selectedDays.clear()),
+                    icon: const Icon(Icons.clear_all, size: 16),
+                    label: const Text('Show every day'),
+                    style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
@@ -522,16 +873,23 @@ class _AttendanceView extends StatelessWidget {
     );
     if (ok != true || name.text.trim().isEmpty) return;
     if (existing == null) {
-      await p.addSubject(AttSubject(name: name.text.trim(), color: color));
+      await p.addSubject(
+        AttSubject(
+          name: name.text.trim(),
+          color: color,
+          scheduledDays: selectedDays,
+        ),
+      );
     } else {
       existing
         ..name = name.text.trim()
-        ..color = color;
+        ..color = color
+        ..scheduledDays = selectedDays;
       await p.updateSubject(existing);
     }
   }
 
-  Future<void> _confirmDelete(
+  static Future<void> confirmDelete(
     BuildContext context,
     AttendanceProvider p,
     AttSubject s,

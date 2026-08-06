@@ -4,6 +4,7 @@ import '../../core/db/dao.dart';
 import '../../core/utils/format.dart';
 import '../../core/utils/ids.dart';
 import '../../core/widgets/empty_state.dart';
+import '../../core/widgets/keep_alive_page.dart';
 
 class Task {
   final String id;
@@ -136,8 +137,8 @@ class _PlannerScreenState extends State<PlannerScreen> {
             ? const Center(child: CircularProgressIndicator())
             : TabBarView(
                 children: [
-                  _taskList(),
-                  _goalList(todayGoals),
+                  KeepAlivePage(child: _taskList()),
+                  KeepAlivePage(child: _goalList(todayGoals)),
                 ],
               ),
       ),
