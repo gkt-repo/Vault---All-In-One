@@ -3,8 +3,8 @@ import 'package:http/http.dart' as http;
 import 'college_models.dart';
 
 class ResultApiService {
-  // TODO: Replace with the actual production backend URL
-  static const String _baseUrl = 'http://127.0.0.1:3000/api/results';
+  // Production backend URL deployed on Render
+  static const String _baseUrl = 'https://nith-result-api.onrender.com/api/results';
 
   /// Checks the cache for a given roll number.
   /// Returns a ResultApiResponse. If the network request fails, returns
