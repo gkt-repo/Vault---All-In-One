@@ -89,11 +89,28 @@ export const resultRepository = {
       WHERE roll_no = ${rollNo}
     `;
 
+    // Year rank is only revealed when ALL branches in this batch year have
+    // individually met their thresholds (same rules: 45 for Maths, 30 for
+    // Material Science, 100 for everything else).
+    const batchBranchCounts = await prisma.$queryRaw<{ branch: string; count: number }[]>`
+      SELECT branch, COUNT(*)::int AS count
+      FROM students
+      WHERE batch = ${student.batch}
+      GROUP BY branch
+    `;
+
+    const allBranchesUnlocked = batchBranchCounts.every(({ branch, count }) => {
+      let branchThreshold = 100;
+      if (branch.includes('Mathematics'))     branchThreshold = 45;
+      else if (branch.includes('Material Science')) branchThreshold = 30;
+      return count >= branchThreshold;
+    });
+
     // Note: PostgreSQL RANK() returns bigint; convert to number for the API.
     const r = rankingRows[0];
     const rankings = {
       branchRank: Number(r?.branch_rank ?? 1),
-      yearRank:   Number(r?.year_rank   ?? 1),
+      yearRank:   allBranchesUnlocked ? Number(r?.year_rank ?? 1) : 0,
     };
 
     return {

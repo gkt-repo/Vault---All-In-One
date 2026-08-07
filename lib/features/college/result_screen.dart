@@ -153,6 +153,7 @@ class _ResultScreenState extends State<ResultScreen> {
   }
 
   Widget _buildRankings(BuildContext context) {
+    // Full locked state — branch threshold not yet met
     if (widget.resultData.rankings.branchRank == 0) {
       return Container(
         padding: const EdgeInsets.all(16),
@@ -171,7 +172,7 @@ class _ResultScreenState extends State<ResultScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Rankings unlock once enough students from your batch & branch have checked their results (45+ for Maths & Computing, 30+ for Material Science, 100+ for others).',
+              'Rankings unlock once enough students from your batch & branch have checked their results.',
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
@@ -181,6 +182,7 @@ class _ResultScreenState extends State<ResultScreen> {
       );
     }
 
+    // Branch is unlocked — show both badges (year badge self-locks if yearRank == 0)
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -335,27 +337,53 @@ class _RankBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isLocked = rank == 0;
     return Column(
       children: [
         Container(
-          width: 50,
-          height: 50,
+          width: 56,
+          height: 56,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: Theme.of(context).colorScheme.primaryContainer,
+            color: isLocked
+                ? Theme.of(context).colorScheme.surfaceContainerHighest
+                : Theme.of(context).colorScheme.primaryContainer,
+            border: isLocked
+                ? Border.all(
+                    color: Theme.of(context).colorScheme.outlineVariant,
+                    width: 1.5,
+                  )
+                : null,
           ),
           alignment: Alignment.center,
-          child: Text(
-            '#$rank',
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 18,
-              color: Theme.of(context).colorScheme.onPrimaryContainer,
-            ),
-          ),
+          child: isLocked
+              ? Icon(
+                  Icons.lock_rounded,
+                  size: 22,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                )
+              : Text(
+                  '#$rank',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: rank >= 100 ? 14 : 18,
+                    color: Theme.of(context).colorScheme.onPrimaryContainer,
+                  ),
+                ),
         ),
         const SizedBox(height: 8),
         Text(label, style: Theme.of(context).textTheme.bodySmall),
+        if (isLocked)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              'Not yet unlocked',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontSize: 10,
+                  ),
+            ),
+          ),
       ],
     );
   }
