@@ -164,14 +164,14 @@ class _ResultScreenState extends State<ResultScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Rankings Locked',
+              'Rankings Locked 🔒',
               style: Theme.of(context).textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.bold,
                   ),
             ),
             const SizedBox(height: 8),
             Text(
-              'Rankings will be revealed once enough students from your branch have checked their results (45+ for Math & Computing, 30+ for Material Science, 100+ for others).',
+              'Rankings unlock once enough students from your batch & branch have checked their results (45+ for Maths & Computing, 30+ for Material Science, 100+ for others).',
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
@@ -201,16 +201,8 @@ class _ResultScreenState extends State<ResultScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
               _RankBadge(label: 'Branch Rank', rank: widget.resultData.rankings.branchRank),
-              _RankBadge(label: 'Batch Rank', rank: widget.resultData.rankings.batchRank),
-              _RankBadge(label: 'Overall Rank', rank: widget.resultData.rankings.overallRank),
+              _RankBadge(label: 'Year Rank', rank: widget.resultData.rankings.yearRank),
             ],
-          ),
-          const SizedBox(height: 16),
-          Text(
-            'You are in the top ${(100 - widget.resultData.rankings.percentile).toStringAsFixed(1)}% of the batch.',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
           ),
         ],
       ),

@@ -191,23 +191,17 @@ class SemesterResult {
 
 class ResultRanking {
   final int branchRank;
-  final int batchRank;
-  final int overallRank;
-  final double percentile;
+  final int yearRank;
 
   const ResultRanking({
     required this.branchRank,
-    required this.batchRank,
-    required this.overallRank,
-    required this.percentile,
+    required this.yearRank,
   });
 
   factory ResultRanking.fromJson(Map<String, dynamic> json) {
     return ResultRanking(
       branchRank: json['branchRank'] as int? ?? 0,
-      batchRank: json['batchRank'] as int? ?? 0,
-      overallRank: json['overallRank'] as int? ?? 0,
-      percentile: (json['percentile'] as num?)?.toDouble() ?? 0.0,
+      yearRank:   json['yearRank']   as int? ?? 0,
     );
   }
 }
@@ -249,7 +243,7 @@ class CachedStudentResult {
       sgpa: (json['sgpa'] as num?)?.toDouble() ?? 0.0,
       rankings: json['rankings'] != null 
           ? ResultRanking.fromJson(json['rankings'] as Map<String, dynamic>)
-          : const ResultRanking(branchRank: 0, batchRank: 0, overallRank: 0, percentile: 0.0),
+          : const ResultRanking(branchRank: 0, yearRank: 0),
       semesterResults: (json['semesterResults'] as List<dynamic>?)
               ?.map((e) => SemesterResult.fromJson(e as Map<String, dynamic>))
               .toList() ??

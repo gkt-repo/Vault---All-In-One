@@ -20,9 +20,7 @@ import { parseRollNumber } from '../../utils/rollNumber';
 interface RankingRow {
   roll_no: string;
   branch_rank: bigint;
-  batch_rank: bigint;
-  overall_rank: bigint;
-  percentile: number;
+  year_rank: bigint;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -56,14 +54,15 @@ export const resultRepository = {
     if (student.branch.includes('Mathematics')) threshold = 45;
     else if (student.branch.includes('Material Science')) threshold = 30;
 
-    const branchCount = await prisma.student.count({
-      where: { branch: student.branch },
+    // Count only students in the same batch AND branch (e.g., only 24BMA...)
+    const branchBatchCount = await prisma.student.count({
+      where: { branch: student.branch, batch: student.batch },
     });
 
-    if (branchCount < threshold) {
+    if (branchBatchCount < threshold) {
       return {
         ...student,
-        rankings: { branchRank: 0, batchRank: 0, overallRank: 0, percentile: 0.0 },
+        rankings: { branchRank: 0, yearRank: 0 },
         semesterResults: student.semesterResults.map((sr) => ({
           ...sr,
           subjects: sr.subjects,
@@ -71,19 +70,14 @@ export const resultRepository = {
       };
     }
 
-    // Compute rankings with a single window-function query.
-    // The outer subquery computes rankings across all students; the WHERE
-    // clause then picks out only the target student's row.
+    // Two rankings only:
+    //   branch_rank → within the same batch + branch (e.g. only 24BMA students)
+    //   year_rank   → within the same batch year across all branches (e.g. all 24XXX students)
     const rankingRows = await prisma.$queryRaw<RankingRow[]>`
       SELECT
         roll_no,
-        RANK() OVER(PARTITION BY branch ORDER BY cgpa DESC) AS branch_rank,
-        RANK() OVER(PARTITION BY batch  ORDER BY cgpa DESC) AS batch_rank,
-        RANK() OVER(ORDER BY cgpa DESC)                     AS overall_rank,
-        ROUND(
-          (PERCENT_RANK() OVER(ORDER BY cgpa) * 100)::numeric,
-          2
-        ) AS percentile
+        RANK() OVER(PARTITION BY branch, batch ORDER BY cgpa DESC) AS branch_rank,
+        RANK() OVER(PARTITION BY batch         ORDER BY cgpa DESC) AS year_rank
       FROM students
       WHERE roll_no = ${rollNo}
     `;
@@ -91,10 +85,8 @@ export const resultRepository = {
     // Note: PostgreSQL RANK() returns bigint; convert to number for the API.
     const r = rankingRows[0];
     const rankings = {
-      branchRank:  Number(r?.branch_rank  ?? 1),
-      batchRank:   Number(r?.batch_rank   ?? 1),
-      overallRank: Number(r?.overall_rank ?? 1),
-      percentile:  Number(r?.percentile   ?? 0),
+      branchRank: Number(r?.branch_rank ?? 1),
+      yearRank:   Number(r?.year_rank   ?? 1),
     };
 
     return {

@@ -44,18 +44,10 @@ export interface Subject {
 // ─── Computed rankings ────────────────────────────────────────────────────────
 
 export interface Rankings {
-  /** Rank within the same branch, ordered by CGPA descending. */
+  /** Rank within the same batch + branch (e.g. only 24BMA students), ordered by CGPA descending. */
   branchRank: number;
-  /** Rank within the same batch (admission year), ordered by CGPA descending. */
-  batchRank: number;
-  /** Rank across ALL cached students, ordered by CGPA descending. */
-  overallRank: number;
-  /**
-   * Percentage of cached students this student scored BETTER than.
-   * Value is 0–100. 0 = bottom of the class, 100 = absolute topper.
-   * Formula: PERCENT_RANK() OVER(ORDER BY cgpa) * 100
-   */
-  percentile: number;
+  /** Rank within the same batch year across ALL branches (e.g. all 24XXX students), ordered by CGPA descending. */
+  yearRank: number;
 }
 
 // ─── Rich student record (with nested semester data and rankings) ──────────────

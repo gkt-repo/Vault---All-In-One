@@ -82,6 +82,7 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
     unawaited(_featureShortcuts.initialize());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_checkForPlayStoreUpdate());
+      unawaited(_applyHighRefreshRate());
     });
   }
 
@@ -166,6 +167,9 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
         _session.isUnlocked &&
         !PickerGuard.isActive) {
       _session.lock();
+    }
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_applyHighRefreshRate());
     }
   }
 

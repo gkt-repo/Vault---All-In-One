@@ -156,48 +156,8 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
             name = getTextExact('NAME') || getTextExact('Name');
           }
 
-          // ── Extract CGPA from body text line scan ──
-          // The NITH page structure (innerText) is:
-          //   "CGPI"        ← standalone label line
-          //   "158/20=7.9"  ← value line (or just "7.9")
-          //   "CGPI TOTAL"  ← next label
-          // There are multiple CGPI entries (one per semester); the LAST is the cumulative CGPA.
-          const allBodyLines = (document.body?.innerText || '').split('\\n')
-            .map(s => s.trim()).filter(Boolean);
-          const allCgpiValues = [];
-          const allSgpiValues = [];
-          for (let i = 0; i < allBodyLines.length; i++) {
-            const lineUp = allBodyLines[i].toUpperCase();
-            const isCgpi = lineUp === 'CGPI';
-            const isSgpi = lineUp === 'SGPI';
-            if (isCgpi || isSgpi) {
-              // Scan next few lines for a decimal ≤ 10
-              for (let j = i + 1; j < Math.min(i + 6, allBodyLines.length); j++) {
-                const candidate = allBodyLines[j];
-                if (/^(CGPI|SGPI|CGPA|SGPA|CGPI TOTAL|SGPI TOTAL)/i.test(candidate)) break;
-                // "158/20=7.9" or "158/20+7.9" or just "7.9"
-                const m = candidate.match(/[=+]([0-9]+\\.[0-9]+)/) ||
-                          candidate.match(/^([0-9]+\\.[0-9]+)\$/);
-                if (m) {
-                  const v = parseFloat(m[1]);
-                  if (v > 0 && v <= 10) {
-                    if (isCgpi) allCgpiValues.push(v);
-                    else        allSgpiValues.push(v);
-                    break;
-                  }
-                }
-              }
-            }
-          }
-          // Last CGPI = cumulative CGPA; First SGPI of the latest semester = SGPA
-          const cgpa = allCgpiValues.length > 0 ? allCgpiValues[allCgpiValues.length - 1] : 0;
-          const sgpaFromPage = allSgpiValues.length > 0 ? allSgpiValues[allSgpiValues.length - 1] : 0;
-
-          console.log('CGPI values per semester:', JSON.stringify(allCgpiValues));
-          console.log('SGPI values per semester:', JSON.stringify(allSgpiValues));
-
           // ── Extract semester: find highest "Semester S0X" on the page ──
-          const semPatterns = (document.body?.innerText || '').match(/Semester[\\s\\n:-]*S0?(\\d+)/gi) || [];
+          const semPatterns = (document.body?.innerText || '').match(/Semester[\\s\\n:-]*(?:S0?)?(\\d+)/gi) || [];
           let semester = 0;
           for (const sp of semPatterns) {
             const m = sp.match(/(\\d+)\$/);
@@ -210,111 +170,137 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
             if (semParam) semester = parseInt(semParam) || 0;
           }
 
-          // ── Subjects: extract from EVERY semester table ──
-          const allSemestersSubjects = [];
+          // ── Subjects & SGPI/CGPI: Extract sequentially per semester block ──
           const allCells = [...document.querySelectorAll('th, td')];
-          // Find all header cells containing "subject code" (identifies a subject table)
           const headerCells = allCells.filter(th => {
             const t = th.innerText.trim().toLowerCase();
             return t.includes('subject code') || t.includes('course code') ||
                    t.includes('course no') || t.includes('sub. code');
           });
 
-          for (const headerCell of headerCells) {
-            const tableSubjects = [];
-            const table = headerCell.closest('table');
-            if (table) {
-              const headerRow = headerCell.closest('tr');
-              const hdrs = [...headerRow.querySelectorAll('th, td')].map(h => h.innerText.trim().toLowerCase());
+          const allTrs = [...document.querySelectorAll('tr')];
+          const headerRows = [...new Set(headerCells.map(c => c.closest('tr')))].filter(Boolean);
 
-              const codeIdx    = hdrs.findIndex(h => h.includes('subject code') || h.includes('course code') || h.includes('sub. code'));
-              const nameIdx    = hdrs.findIndex(h => h === 'subject' || h.includes('subject name') || h.includes('course name'));
-              const creditsIdx = hdrs.findIndex(h => h === 'sub point' || h.includes('credit') || (h.includes('point') && !h.includes('grade')));
-              const gradeIdx   = hdrs.findIndex(h => h === 'grade');
-              const gpIdx      = hdrs.findIndex(h => h === 'sub gp' || h === 'grade point' || (h.includes('gp') && !h.includes('cgp')));
-
-              const ci  = codeIdx    >= 0 ? codeIdx    : 2;
-              const ni  = nameIdx    >= 0 ? nameIdx    : 1;
-              const pi  = creditsIdx >= 0 ? creditsIdx : 3;
-              const gi  = gradeIdx   >= 0 ? gradeIdx   : 4;
-              const gpi = gpIdx      >= 0 ? gpIdx      : 5;
-
-              const rows = [...table.querySelectorAll('tr')];
-              for (let i = 1; i < rows.length; i++) {
-                const cells = rows[i].querySelectorAll('td');
-                if (cells.length > Math.max(ci, ni, gi)) {
-                  const code  = cells[ci]?.innerText.trim() || '';
-                  const sname = cells[ni]?.innerText.trim() || '';
-                  if (code && sname && !/^(subject|course|#|sl\.?\s*no)/i.test(code)) {
-                    tableSubjects.push({
-                      subjectCode: code,
-                      subjectName: sname,
-                      credits:     parseFloat(cells[pi]?.innerText.trim()) || 0,
-                      grade:       cells[gi]?.innerText.trim() || 'N/A',
-                      gradePoints: parseFloat(cells[gpi]?.innerText.trim()) || 0,
-                    });
-                  }
+          const pastSemesters = [];
+          
+          for (let idx = 0; idx < headerRows.length; idx++) {
+             const headerRow = headerRows[idx];
+             const tableSubjects = [];
+             const startTrIdx = allTrs.indexOf(headerRow);
+             const endTrIdx = idx + 1 < headerRows.length ? allTrs.indexOf(headerRows[idx + 1]) : allTrs.length;
+             
+             // 1. Find Semester Number by walking backwards through all global rows
+             let lastSem = 0;
+             for (let i = startTrIdx - 1; i >= 0; i--) {
+                if (idx > 0 && i < allTrs.indexOf(headerRows[idx - 1])) break; // Don't bleed into previous semester
+                const txt = allTrs[i].textContent || '';
+                const m = txt.match(/Sem(?:ester)?[\\s\\n:-]*(?:S0?)?(\\d+)/i);
+                if (m) {
+                   lastSem = parseInt(m[1]);
+                   break;
                 }
-              }
-            }
-            allSemestersSubjects.push(tableSubjects);
+             }
+             
+             // 2. Determine column indices
+             const hdrs = [...headerRow.querySelectorAll('th, td')].map(h => h.innerText.trim().toLowerCase());
+             const ci  = Math.max(0, hdrs.findIndex(h => h.includes('sub. code') || h.includes('course code') || h.includes('subject code')));
+             const ni  = Math.max(0, hdrs.findIndex(h => h === 'subject' || h.includes('subject name') || h.includes('course name')));
+             const pi  = Math.max(0, hdrs.findIndex(h => h === 'sub point' || h.includes('credit') || (h.includes('point') && !h.includes('grade'))));
+             const gi  = Math.max(0, hdrs.findIndex(h => h === 'grade'));
+             const gpi = Math.max(0, hdrs.findIndex(h => h === 'sub gp' || h === 'grade point' || (h.includes('gp') && !h.includes('cgp'))));
+
+             // 3. Walk forward using the global allTrs list
+             let tableSgpa = 0;
+             let tableCgpa = 0;
+             
+             for (let i = startTrIdx + 1; i < endTrIdx; i++) {
+                const currRow = allTrs[i];
+                const txt = currRow.textContent.toUpperCase();
+                
+                // Check if this row is the summary row containing SGPI/CGPI
+                if (txt.includes('SGP') || txt.includes('CGP')) {
+                   const cells = [...currRow.querySelectorAll('td, th')].map(c => c.textContent.trim().toUpperCase());
+                   
+                   const sIdx = cells.findIndex(c => c.includes('SGP') && !c.includes('TOTAL'));
+                   if (sIdx !== -1) {
+                      let valCell = '';
+                      for (let j = sIdx; j < Math.min(sIdx + 3, cells.length); j++) {
+                         if (/[0-9]/.test(cells[j])) { valCell = cells[j]; break; }
+                      }
+                      const matches = valCell.match(/([0-9]+(\\.[0-9]+)?)/g);
+                      if (matches) {
+                         const v = parseFloat(matches[matches.length - 1]);
+                         if (v > 0 && v <= 10) tableSgpa = v;
+                      }
+                   }
+
+                   const cIdx = cells.findIndex(c => c.includes('CGP') && !c.includes('TOTAL'));
+                   if (cIdx !== -1) {
+                      let valCell = '';
+                      for (let j = cIdx; j < Math.min(cIdx + 3, cells.length); j++) {
+                         if (/[0-9]/.test(cells[j])) { valCell = cells[j]; break; }
+                      }
+                      const matches = valCell.match(/([0-9]+(\\.[0-9]+)?)/g);
+                      if (matches) {
+                         const v = parseFloat(matches[matches.length - 1]);
+                         if (v > 0 && v <= 10) tableCgpa = v;
+                      }
+                   }
+                } else {
+                   // Parse subject row
+                   const cells = currRow.querySelectorAll('td');
+                   if (cells.length > Math.max(ci, ni, gi)) {
+                      const code  = cells[ci]?.textContent.trim() || '';
+                      const sname = cells[ni]?.textContent.trim() || '';
+                      if (code && sname && !/^(subject|course|#|sl\\.?\\s*no|sr)/i.test(code)) {
+                         tableSubjects.push({
+                            subjectCode: code,
+                            subjectName: sname,
+                            credits:     parseFloat(cells[pi]?.textContent.trim()) || 0,
+                            grade:       cells[gi]?.textContent.trim() || 'N/A',
+                            gradePoints: parseFloat(cells[gpi]?.textContent.trim()) || 0,
+                         });
+                      }
+                   }
+                }
+             }
+             
+             // 4. Mathematical fallback for SGPA if text extraction failed or was missing
+             if (tableSgpa === 0 && tableSubjects.length > 0) {
+                 let tc = 0; let tp = 0;
+                 for (const sub of tableSubjects) { tc += sub.credits; tp += sub.gradePoints; }
+                 if (tc > 0) tableSgpa = parseFloat((tp / tc).toFixed(2));
+             }
+
+             pastSemesters.push({
+                semester: lastSem || (idx + 1),
+                sgpa: tableSgpa,
+                cgpa: tableCgpa,
+                subjects: tableSubjects
+             });
           }
           
-          // The subjects for the current (latest) semester are in the last table
-          const subjects = allSemestersSubjects.length > 0 ? allSemestersSubjects[allSemestersSubjects.length - 1] : [];
-
-          // ── Mathematical Fallback for SGPA ──
-          // If the page doesn't have SGPA in an extractable format, we can compute it perfectly
-          // from the subjects (which we successfully parsed!)
-          let finalSgpa = sgpaFromPage;
-          if (finalSgpa === 0 && subjects.length > 0) {
-            let totalCredits = 0;
-            let totalEarnedPoints = 0;
-            for (const sub of subjects) {
-              totalCredits += sub.credits;
-              totalEarnedPoints += sub.gradePoints; // NITH stores total points here
-            }
-            if (totalCredits > 0) {
-              finalSgpa = parseFloat((totalEarnedPoints / totalCredits).toFixed(2));
-              console.log('computed SGPA mathematically:', finalSgpa);
-            }
-          }
-
+          // Determine overall latest CGPA and SGPA for the top-level result
+          const sortedSems = [...pastSemesters].sort((a, b) => a.semester - b.semester);
+          const latestSemData = sortedSems.length > 0 ? sortedSems[sortedSems.length - 1] : null;
+          const cgpa = latestSemData ? latestSemData.cgpa : 0;
+          const finalSgpa = latestSemData ? latestSemData.sgpa : 0;
+          const subjects = latestSemData ? latestSemData.subjects : [];
+            
           // ── DEBUG: log everything so we can diagnose ──
           console.log("=== ResultExtractor DEBUG ===");
           console.log("URL:", window.location.href);
-          console.log("Title:", document.title);
           console.log("Name found:", name);
           console.log("CGPA:", cgpa, "SGPA:", finalSgpa, "Semester:", semester);
-          console.log("Subjects found:", subjects.length);
-          console.log("Header cell found:", headerCell ? headerCell.innerText : "NONE");
-          if (subjects.length === 0) {
-            // Dump all table headers to help diagnose
-            const allTh = [...document.querySelectorAll('th')].map(t => t.innerText.trim()).filter(Boolean);
-            console.log("All TH cells:", JSON.stringify(allTh.slice(0, 30)));
-          }
+          console.log("Header cells found:", headerCells.length);
 
-          if (name && subjects.length > 0) {
+          if (name && pastSemesters.length > 0) {
             console.log("✅ Sending to ResultExtractor channel");
-            
-            // Build past semesters array
-            const pastSemesters = [];
-            const maxSems = Math.min(allCgpiValues.length, allSgpiValues.length);
-            for (let i = 0; i < maxSems; i++) {
-              pastSemesters.push({
-                semester: i + 1,
-                cgpa: allCgpiValues[i],
-                sgpa: allSgpiValues[i],
-                // Assign the corresponding subject table if it exists
-                subjects: i < allSemestersSubjects.length ? allSemestersSubjects[i] : []
-              });
-            }
-            
             ResultExtractor.postMessage(JSON.stringify({
               name, cgpa, sgpa: finalSgpa, semester, subjects, pastSemesters
             }));
           } else {
-            console.log("❌ Not sending: name='" + name + "' subjects=" + subjects.length);
+            console.log("❌ Not sending: name='" + name + "' semesters=" + pastSemesters.length);
           }
         } catch (e) {
           console.log("ResultExtractor error:", e.toString());
