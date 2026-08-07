@@ -73,12 +73,19 @@ export const resultRepository = {
     // Two rankings only:
     //   branch_rank → within the same batch + branch (e.g. only 24BMA students)
     //   year_rank   → within the same batch year across all branches (e.g. all 24XXX students)
+    //
+    // IMPORTANT: Window functions are evaluated AFTER the WHERE clause in PostgreSQL.
+    // Wrapping in a subquery ensures RANK() runs over ALL students first, then
+    // the outer WHERE picks out only the target student's row.
     const rankingRows = await prisma.$queryRaw<RankingRow[]>`
-      SELECT
-        roll_no,
-        RANK() OVER(PARTITION BY branch, batch ORDER BY cgpa DESC) AS branch_rank,
-        RANK() OVER(PARTITION BY batch         ORDER BY cgpa DESC) AS year_rank
-      FROM students
+      SELECT branch_rank, year_rank
+      FROM (
+        SELECT
+          roll_no,
+          RANK() OVER(PARTITION BY branch, batch ORDER BY cgpa DESC) AS branch_rank,
+          RANK() OVER(PARTITION BY batch         ORDER BY cgpa DESC) AS year_rank
+        FROM students
+      ) AS ranked
       WHERE roll_no = ${rollNo}
     `;
 
