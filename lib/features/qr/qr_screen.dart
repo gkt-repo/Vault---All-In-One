@@ -115,7 +115,7 @@ class _ScanTabState extends State<_ScanTab> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _controller.dispose();
+    unawaited(_controller.dispose());
     super.dispose();
   }
 
@@ -136,7 +136,7 @@ class _ScanTabState extends State<_ScanTab> with WidgetsBindingObserver {
               await Future.delayed(const Duration(seconds: 2));
               _handled = false;
             },
-            errorBuilder: (context, error, child) => Center(
+            errorBuilder: (context, error) => Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
                 child: Column(

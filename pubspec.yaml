@@ -1,5 +1,5 @@
-name: all_in_one
-description: "Vault - All in one — an offline toolbox of everyday utilities with an encrypted private vault."
+name: campus_vault
+description: "CampusVault — your student life companion with an encrypted private vault, attendance tracker, CGPA tracker, and 30+ everyday utilities."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.5.0+10
+version: 2.7.0+16
 
 environment:
   sdk: ^3.12.2
@@ -40,7 +40,7 @@ dependencies:
   sqflite: ^2.4.1
   # Encrypted app database (SQLCipher) for the multi-space vault. Drop-in API
   # compatible with sqflite; adds a `password:` param to openDatabase.
-  sqflite_sqlcipher: ^3.1.0+1
+  sqflite_sqlcipher: ^3.4.1
   # Argon2id (KDF) + AES-GCM (key wrapping) + HKDF for the vault key hierarchy.
   cryptography: ^2.7.0
   # Stores the app-wide crypto pepper in the platform keystore/keychain.
@@ -54,7 +54,7 @@ dependencies:
   fl_chart: ^1.2.0
   reorderable_grid_view: ^2.2.8
   qr_flutter: ^4.1.0
-  mobile_scanner: ^5.2.3
+  mobile_scanner: ^7.4.0
   image_picker: ^1.1.2
   # On-device OCR used by the timetable importer. Images never leave the phone.
   google_mlkit_text_recognition: ^0.15.0

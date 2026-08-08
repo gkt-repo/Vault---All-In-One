@@ -22,7 +22,12 @@ class NotificationService {
         final timeZoneName = await FlutterTimezone.getLocalTimezone();
         tz.setLocalLocation(tz.getLocation(timeZoneName.identifier));
       } catch (e) {
-        debugPrint('Could not initialize local timezone: $e');
+        // Fix 3: Fall back to IST instead of UTC so the 5 PM reminder fires
+        // at the correct local time even when timezone detection fails.
+        debugPrint('Could not detect local timezone, falling back to IST: $e');
+        try {
+          tz.setLocalLocation(tz.getLocation('Asia/Kolkata'));
+        } catch (_) {}
       }
       const android = AndroidInitializationSettings('@mipmap/ic_launcher');
       const settings = InitializationSettings(android: android);
@@ -138,7 +143,10 @@ class NotificationService {
         body,
         scheduled,
         _attendanceDetails,
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        // Fix 2: exactAllowWhileIdle guarantees delivery at exactly 5 PM
+        // even when the device is in Doze / battery-saver mode.
+        // Requires SCHEDULE_EXACT_ALARM in AndroidManifest.xml.
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
         matchDateTimeComponents: DateTimeComponents.time, // repeat daily

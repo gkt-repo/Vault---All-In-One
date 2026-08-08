@@ -320,7 +320,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
           child: Column(
             children: [
               Text(
-                'Vault - All in One',
+                'CampusVault',
                 style: GoogleFonts.inter(
                   fontWeight: FontWeight.w600,
                   color: Theme.of(context).colorScheme.onSurface,

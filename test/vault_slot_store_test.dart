@@ -1,7 +1,7 @@
 import 'dart:io';
 
-import 'package:all_in_one/core/vault/crypto.dart';
-import 'package:all_in_one/core/vault/slot_store.dart';
+import 'package:campus_vault/core/vault/crypto.dart';
+import 'package:campus_vault/core/vault/slot_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 

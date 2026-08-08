@@ -1,0 +1,33 @@
+# ─────────────────────────────────────────────────────────────
+# Caddy Configuration for Oracle Cloud Infrastructure (OCI)
+# ─────────────────────────────────────────────────────────────
+#
+# Option A: If using a custom domain (e.g. api.nithconnect.com):
+# Replace {$DOMAIN_NAME} with your domain in .env.
+# Caddy will automatically acquire and renew free SSL certificates from Let's Encrypt!
+#
+# Option B: If testing directly with OCI Public IP:
+# Caddy will serve HTTP on port 80.
+# ─────────────────────────────────────────────────────────────
+
+{$DOMAIN_NAME:http://localhost} {
+    # Reverse proxy requests to the backend API container
+    reverse_proxy api:3000
+
+    # Enable gzip / zstd compression
+    encode zstd gzip
+
+    # Set security headers
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+    }
+
+    # Logging
+    log {
+        output stdout
+        format json
+    }
+}

@@ -3,8 +3,11 @@ import 'package:http/http.dart' as http;
 import 'college_models.dart';
 
 class ResultApiService {
-  // Production backend URL deployed on Render
-  static const String _baseUrl = 'https://nith-result-api.onrender.com/api/results';
+  // Production backend URL deployed on Oracle Cloud Infrastructure (OCI)
+  static const String _baseUrl = String.fromEnvironment(
+    'BACKEND_API_URL',
+    defaultValue: 'http://132.226.186.196:3001/api/results',
+  );
 
   /// Checks the cache for a given roll number.
   /// Returns a ResultApiResponse. If the network request fails, returns

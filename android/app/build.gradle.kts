@@ -20,6 +20,11 @@ android {
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
 
     compileOptions {
         // Required by flutter_local_notifications (Java 8+ time APIs on old devices).

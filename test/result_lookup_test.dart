@@ -1,5 +1,5 @@
-import 'package:all_in_one/features/college/college_models.dart';
-import 'package:all_in_one/features/college/result_lookup.dart';
+import 'package:campus_vault/features/college/college_models.dart';
+import 'package:campus_vault/features/college/result_lookup.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

@@ -1,5 +1,5 @@
-import 'package:all_in_one/core/vault/crypto.dart';
-import 'package:all_in_one/core/vault/pin_lock.dart';
+import 'package:campus_vault/core/vault/crypto.dart';
+import 'package:campus_vault/core/vault/pin_lock.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// In-memory [PinPrefStore] so the lock's verify/lockout logic is exercisable

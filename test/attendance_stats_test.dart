@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:all_in_one/features/attendance/attendance_models.dart';
+import 'package:campus_vault/features/attendance/attendance_models.dart';
 
 AttEntry _entry(AttendanceStatus status) =>
     AttEntry(subjectId: 's1', dateKey: 20260714, status: status);

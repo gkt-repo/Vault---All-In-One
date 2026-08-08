@@ -1,11 +1,11 @@
 {
-    "name": "all_in_one",
-    "short_name": "all_in_one",
+    "name": "CampusVault",
+    "short_name": "CampusVault",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "CampusVault — your student life companion with encrypted vault, attendance, CGPA tracker, and 30+ utilities.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

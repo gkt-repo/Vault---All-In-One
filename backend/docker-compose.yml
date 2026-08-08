@@ -1,42 +1,42 @@
-
 services:
   # ──────────────────────────────────────────
-  # PostgreSQL 16 (Oracle Cloud compatible)
+  # PostgreSQL 16 Database for Result Caching
   # ──────────────────────────────────────────
   postgres:
     image: postgres:16-alpine
-    container_name: nith_postgres
-    restart: unless-stopped
+    container_name: nith_result_postgres
+    restart: always
     environment:
-      POSTGRES_DB: nith_results
-      POSTGRES_USER: nith_user
+      POSTGRES_DB: ${POSTGRES_DB:-nith_results}
+      POSTGRES_USER: ${POSTGRES_USER:-nith_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5433:5432" # Custom host port 5433 (so it doesn't conflict with main NithConnect DB on 5432)
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - result_postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U nith_user -d nith_results"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nith_user} -d ${POSTGRES_DB:-nith_results}"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 10s
 
   # ──────────────────────────────────────────
-  # NIT Hamirpur Result API
+  # NIT Hamirpur Result API Service
   # ──────────────────────────────────────────
   api:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: nith_api
-    restart: unless-stopped
+    container_name: nith_result_api
+    restart: always
     ports:
-      - "${PORT:-3000}:3000"
+      - "${PORT:-3001}:3000" # Expose on port 3001 to avoid conflicting with existing NithConnect on 3000
     environment:
       NODE_ENV: production
       PORT: 3000
-      DATABASE_URL: postgresql://nith_user:${POSTGRES_PASSWORD:-changeme}@postgres:5432/nith_results
+      DATABASE_URL: postgresql://${POSTGRES_USER:-nith_user}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-nith_results}
+      DIRECT_URL: postgresql://${POSTGRES_USER:-nith_user}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-nith_results}
       RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-900000}
       RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-100}
       LOG_LEVEL: ${LOG_LEVEL:-info}
@@ -46,5 +46,5 @@ services:
         condition: service_healthy
 
 volumes:
-  postgres_data:
-    name: nith_postgres_data
+  result_postgres_data:
+    name: nith_result_postgres_data

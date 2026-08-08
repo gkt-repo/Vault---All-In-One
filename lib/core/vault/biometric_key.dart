@@ -26,7 +26,7 @@ class BiometricKey {
   static final BiometricKey instance = BiometricKey._();
 
   static const MethodChannel _channel =
-      MethodChannel('all_in_one/biometric_key');
+      MethodChannel('campus_vault/biometric_key');
 
   bool get _supported => !kIsWeb && Platform.isAndroid;
 

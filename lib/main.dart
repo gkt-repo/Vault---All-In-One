@@ -25,7 +25,16 @@ Future<void> main() async {
   await _applyHighRefreshRate();
   final prefs = await SharedPreferences.getInstance();
   final settings = SettingsProvider(prefs);
-  unawaited(NotificationService.instance.init());
+  // Fix 1: Schedule the daily 5 PM attendance reminder at startup so it fires
+  // even on days the user never opens the Attendance screen.
+  // scheduleAttendanceReminder() calls init() internally, so no separate init()
+  // is needed here. When the reminder is off, init() runs lazily on the first
+  // bill / vehicle notification usage — that's fine.
+  if (settings.attendanceReminder) {
+    unawaited(NotificationService.instance.scheduleAttendanceReminder());
+  } else {
+    unawaited(NotificationService.instance.init()); // still init for bill/vehicle reminders
+  }
   runApp(AllInOneApp(prefs: prefs, settings: settings));
   unawaited(settings.initializeScreenshotProtection());
 }
@@ -187,7 +196,7 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
       ],
       child: Consumer<SettingsProvider>(
         builder: (context, settings, _) => MaterialApp(
-          title: 'Vault - All in one',
+          title: 'CampusVault',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light(),
           darkTheme: AppTheme.dark(),

@@ -1,4 +1,4 @@
-import 'package:all_in_one/features/pdf_tools/pdf_service.dart';
+import 'package:campus_vault/features/pdf_tools/pdf_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

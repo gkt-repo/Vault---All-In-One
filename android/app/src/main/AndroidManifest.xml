@@ -8,12 +8,14 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- Vault 2FA: fingerprint-bound Keystore key -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
-    <!-- Reminders (bills, events, expiry) — inexact scheduling only, so no exact-alarm permission -->
+    <!-- Attendance daily reminder uses an exact alarm so it fires precisely at 5 PM
+         even in Doze / battery-saver mode. Other reminders (bills, events) remain inexact. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <application
-        android:label="Vault - All in one"
+        android:label="CampusVault"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"

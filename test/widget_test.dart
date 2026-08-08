@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:all_in_one/core/settings/settings_provider.dart';
-import 'package:all_in_one/main.dart';
+import 'package:campus_vault/core/settings/settings_provider.dart';
+import 'package:campus_vault/main.dart';
 
 void main() {
   testWidgets('Launch gate shows the login / register / skip chooser',

@@ -1,4 +1,4 @@
-import 'package:all_in_one/core/vault/secure_storage.dart';
+import 'package:campus_vault/core/vault/secure_storage.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 

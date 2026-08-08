@@ -161,7 +161,7 @@ class BackupService {
 
     final r = _Reader(bytes);
     if (!_bytesEqual(r.bytes(_magic.length), _magic)) {
-      throw BackupException('Not an All In One backup file');
+      throw BackupException('Not a CampusVault backup file');
     }
     final Map<String, Object?> header;
     try {

@@ -38,7 +38,7 @@ import android.security.keystore.KeyProperties
 class BiometricKey(private val activity: FragmentActivity) {
 
     companion object {
-        const val CHANNEL = "all_in_one/biometric_key"
+        const val CHANNEL = "campus_vault/biometric_key"
         private const val KEY_ALIAS = "vault_bio_hmac_v1"
         private const val KEYSTORE = "AndroidKeyStore"
         private val LABEL = "all-in-one/vault/biosecret/v1".toByteArray(Charsets.UTF_8)

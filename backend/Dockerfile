@@ -1,8 +1,9 @@
 # ─────────────────────────────────────────────────────────────
 # Stage 1: Builder — installs all deps, compiles TypeScript,
-#           and generates the Prisma client for the target OS.
+#           and generates the Prisma client for Alpine Linux.
 # ─────────────────────────────────────────────────────────────
 FROM node:20-alpine AS builder
+RUN apk add --no-cache openssl
 WORKDIR /app
 
 # Copy dependency manifests first (better layer caching)
@@ -12,35 +13,37 @@ COPY prisma ./prisma/
 # Install ALL dependencies (including devDependencies for compilation)
 RUN npm ci
 
-# Generate Prisma client (platform-specific, so must run in builder)
-RUN npx prisma generate
-
-# Copy source and compile TypeScript
+# Copy source code
 COPY . .
+
+# Generate Prisma client and compile TypeScript
+RUN npx prisma generate
 RUN npm run build
 
 # ─────────────────────────────────────────────────────────────
 # Stage 2: Runner — minimal production image
 # ─────────────────────────────────────────────────────────────
 FROM node:20-alpine AS runner
+RUN apk add --no-cache openssl
 WORKDIR /app
 
-# Install only production dependencies
+# Install production dependencies & prisma for migrations
 COPY package*.json ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev && npm install prisma@^5.16.0
 
-# Copy compiled output from builder
+# Copy compiled output and prisma artifacts from builder
 COPY --from=builder /app/dist ./dist
-
-# Copy Prisma schema + generated client (needed at runtime)
 COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=builder /app/node_modules/@prisma ./node_modules/@prisma
 COPY prisma ./prisma/
 
-# Create a non-root user for security
+# Create a non-root user and set permissions
 RUN addgroup -g 1001 -S nodejs && adduser -S apiuser -u 1001 -G nodejs
+RUN chown -R apiuser:nodejs /app
+
 USER apiuser
 
 EXPOSE 3000
 
-# Run migrations then start the server
+# Run database migrations then start the REST API server
 CMD ["sh", "-c", "npx prisma migrate deploy && node dist/server.js"]

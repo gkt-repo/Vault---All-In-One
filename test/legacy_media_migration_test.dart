@@ -1,9 +1,9 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:all_in_one/core/vault/crypto.dart';
-import 'package:all_in_one/core/vault/legacy_media_migration.dart';
-import 'package:all_in_one/core/vault/media_store.dart';
+import 'package:campus_vault/core/vault/crypto.dart';
+import 'package:campus_vault/core/vault/legacy_media_migration.dart';
+import 'package:campus_vault/core/vault/media_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
