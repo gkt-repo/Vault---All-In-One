@@ -139,6 +139,7 @@ class _AttendanceView extends StatelessWidget {
     final newVal = !current;
     settings.attendanceReminder = newVal;
     if (newVal) {
+      await NotificationService.instance.requestPermissions();
       await NotificationService.instance.scheduleAttendanceReminder();
     } else {
       await NotificationService.instance.cancelAttendanceReminder();

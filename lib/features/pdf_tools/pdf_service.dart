@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf_manipulator/pdf_manipulator.dart';
 import 'package:pdf_manipulator/io.dart';
+import 'package:syncfusion_flutter_pdf/pdf.dart' as syncfusion_pdf;
 
 import '../../core/vault/picker_guard.dart';
 
@@ -732,13 +733,30 @@ class PdfService {
   /// Remove password protection from [pdf] given its [password].
   Future<File> decrypt(File pdf, String password) async {
     final out = await _outFile('unlocked');
-    final sink = await FileSink.create(out);
+    final bytes = await pdf.readAsBytes();
     try {
-      await _engine.decrypt(FileSource(pdf), sink, password: password);
-    } finally {
-      await sink.close();
+      final sfDoc =
+          syncfusion_pdf.PdfDocument(inputBytes: bytes, password: password);
+      try {
+        sfDoc.security.ownerPassword = '';
+        sfDoc.security.userPassword = '';
+        final decryptedBytes = await sfDoc.save();
+        await out.writeAsBytes(decryptedBytes, flush: true);
+        return out;
+      } finally {
+        sfDoc.dispose();
+      }
+    } catch (e) {
+      if (e is PdfError) rethrow;
+      final msg = e.toString().toLowerCase();
+      if (msg.contains('password') ||
+          msg.contains('encrypted') ||
+          msg.contains('security') ||
+          msg.contains('invalid')) {
+        throw const PdfWrongPassword();
+      }
+      rethrow;
     }
-    return out;
   }
 
   // ---------------------------------------------------------------- helpers

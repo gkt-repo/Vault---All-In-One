@@ -13,3 +13,7 @@
 
 # The mobile_scanner plugin itself.
 -keep class dev.steenbakker.mobile_scanner.** { *; }
+
+# flutter_local_notifications
+-keep class com.dexterous.flutterlocalnotifications.** { *; }
+-keep class androidx.core.app.NotificationCompat** { *; }
