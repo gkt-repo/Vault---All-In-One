@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
@@ -19,32 +20,53 @@ class NotificationService {
     try {
       tz.initializeTimeZones();
       try {
-        final timeZoneName = await FlutterTimezone.getLocalTimezone();
-        tz.setLocalLocation(tz.getLocation(timeZoneName.identifier));
+        final timeZoneInfo = await FlutterTimezone.getLocalTimezone();
+        String id = timeZoneInfo.identifier;
+        if (id == 'Asia/Calcutta') id = 'Asia/Kolkata';
+        try {
+          tz.setLocalLocation(tz.getLocation(id));
+        } catch (_) {
+          final offset = DateTime.now().timeZoneOffset;
+          tz.Location? matched;
+          for (final loc in tz.timeZoneDatabase.locations.values) {
+            if (loc.currentTimeZone.offset == offset.inMilliseconds) {
+              matched = loc;
+              break;
+            }
+          }
+          if (matched != null) {
+            tz.setLocalLocation(matched);
+          } else {
+            tz.setLocalLocation(tz.getLocation('Asia/Kolkata'));
+          }
+        }
       } catch (e) {
-        debugPrint('Could not detect local timezone, falling back to IST / Asia/Kolkata: $e');
+        debugPrint('Timezone initialization fallback: $e');
         try {
           tz.setLocalLocation(tz.getLocation('Asia/Kolkata'));
         } catch (_) {
-          try {
-            tz.setLocalLocation(tz.getLocation('UTC'));
-          } catch (_) {}
+          tz.setLocalLocation(tz.getLocation('UTC'));
         }
       }
 
-      const android = AndroidInitializationSettings('@mipmap/ic_launcher');
+      // Use a dedicated non-adaptive monochrome small icon in drawable
+      const android = AndroidInitializationSettings(
+        '@drawable/ic_notification',
+      );
       const settings = InitializationSettings(android: android);
       await _plugin.initialize(settings);
 
-      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin>();
+      final androidPlugin = _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
       if (androidPlugin != null) {
         await androidPlugin.createNotificationChannel(
           const AndroidNotificationChannel(
             'reminders',
             'Reminders',
             description: 'Bill, event and expiry reminders',
-            importance: Importance.high,
+            importance: Importance.max,
             playSound: true,
             enableVibration: true,
           ),
@@ -54,7 +76,7 @@ class NotificationService {
             'attendance_reminder',
             'Attendance Reminder',
             description: 'Daily 5 PM reminder to mark & update your attendance',
-            importance: Importance.high,
+            importance: Importance.max,
             playSound: true,
             enableVibration: true,
           ),
@@ -70,11 +92,17 @@ class NotificationService {
   Future<bool> requestPermissions() async {
     await init();
     try {
-      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin>();
+      final androidPlugin = _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
       if (androidPlugin != null) {
         final notif = await androidPlugin.requestNotificationsPermission();
-        await androidPlugin.requestExactAlarmsPermission();
+        try {
+          await androidPlugin.requestExactAlarmsPermission();
+        } catch (e) {
+          debugPrint('Exact alarm permission unavailable: $e');
+        }
         return notif ?? true;
       }
     } catch (e) {
@@ -88,8 +116,21 @@ class NotificationService {
       'reminders',
       'Reminders',
       channelDescription: 'Bill, event and expiry reminders',
-      importance: Importance.high,
-      priority: Priority.high,
+      importance: Importance.max,
+      priority: Priority.max,
+      icon: '@drawable/ic_notification',
+      playSound: true,
+      enableVibration: true,
+    ),
+    iOS: DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    ),
+    macOS: DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
     ),
   );
 
@@ -97,16 +138,65 @@ class NotificationService {
     android: AndroidNotificationDetails(
       'attendance_reminder',
       'Attendance Reminder',
-      channelDescription: 'Daily 5 PM reminder to mark & update your attendance',
-      importance: Importance.high,
-      priority: Priority.high,
+      channelDescription:
+          'Daily 5 PM reminder to mark & update your attendance',
+      importance: Importance.max,
+      priority: Priority.max,
+      icon: '@drawable/ic_notification',
+      playSound: true,
+      enableVibration: true,
+    ),
+    iOS: DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    ),
+    macOS: DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
     ),
   );
 
   /// Stable notification ID for the daily attendance reminder.
   static const int _attendanceReminderId = 0x41545400; // 'ATT\0'
 
-  /// Schedules a one-off reminder. Returns the notification id used (or null).
+  /// Displays an instant test notification so the user can verify notifications work.
+  Future<void> showTestNotification({
+    String title = '✅ CampusVault Notification',
+    String body = 'Notifications are working properly on your device!',
+  }) async {
+    await init();
+    if (!_ready) return;
+    try {
+      await _plugin.show(
+        0x54455354, // 'TEST'
+        title,
+        body,
+        _attendanceDetails,
+      );
+    } catch (e) {
+      debugPrint('showTestNotification failed: $e');
+    }
+  }
+
+  /// Schedules a test notification to fire in 5 seconds to verify background scheduling.
+  Future<int?> scheduleTestNotification() async {
+    await init();
+    if (!_ready) return null;
+    final when = DateTime.now().add(const Duration(seconds: 5));
+    return schedule(
+      title: '⏰ Scheduled Test (5s)',
+      body:
+          'Background scheduled notifications are working properly on your device!',
+      when: when,
+      idSeed: 'test_scheduled_5s',
+      exact: true,
+    );
+  }
+
+  /// Schedules a future one-off reminder at its requested time. Returns the
+  /// notification id used (or null). Missed reminders are never moved to now.
   ///
   /// [idSeed] must be a stable, per-record identifier (e.g. the bill's id) so
   /// that the notification id is unique per record. Deriving it from [when]
@@ -116,50 +206,23 @@ class NotificationService {
     required String body,
     required DateTime when,
     required String idSeed,
+    bool exact = true,
   }) async {
     await init();
     if (!_ready) return null;
 
-    var targetWhen = when;
-    final now = DateTime.now();
-    if (targetWhen.isBefore(now)) {
-      final isToday = targetWhen.year == now.year &&
-          targetWhen.month == now.month &&
-          targetWhen.day == now.day;
-      if (isToday) {
-        // If scheduled for earlier today (e.g. 9 AM default), fire in 2 minutes
-        targetWhen = now.add(const Duration(minutes: 2));
-      } else {
-        return null;
-      }
-    }
+    if (!when.isAfter(DateTime.now())) return null;
 
     final id = idSeed.hashCode & 0x7fffffff;
     try {
-      try {
-        await _plugin.zonedSchedule(
-          id,
-          title,
-          body,
-          tz.TZDateTime.from(targetWhen, tz.local),
-          _details,
-          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-          uiLocalNotificationDateInterpretation:
-              UILocalNotificationDateInterpretation.absoluteTime,
-        );
-      } catch (e) {
-        debugPrint('exactAllowWhileIdle failed, falling back to inexact: $e');
-        await _plugin.zonedSchedule(
-          id,
-          title,
-          body,
-          tz.TZDateTime.from(targetWhen, tz.local),
-          _details,
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-          uiLocalNotificationDateInterpretation:
-              UILocalNotificationDateInterpretation.absoluteTime,
-        );
-      }
+      await _zonedSchedule(
+        id,
+        title,
+        body,
+        tz.TZDateTime.from(when, tz.local),
+        _details,
+        exact: exact,
+      );
       return id;
     } catch (e) {
       debugPrint('Schedule failed: $e');
@@ -203,38 +266,71 @@ class NotificationService {
         minute,
       );
       // If that time has already passed today, start from tomorrow.
-      if (scheduled.isBefore(now)) {
-        scheduled = scheduled.add(const Duration(days: 1));
+      if (!scheduled.isAfter(now)) {
+        scheduled = tz.TZDateTime(
+          tz.local,
+          now.year,
+          now.month,
+          now.day + 1,
+          hour,
+          minute,
+        );
       }
 
-      try {
-        await _plugin.zonedSchedule(
-          _attendanceReminderId,
-          title,
-          body,
-          scheduled,
-          _attendanceDetails,
-          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-          uiLocalNotificationDateInterpretation:
-              UILocalNotificationDateInterpretation.absoluteTime,
-          matchDateTimeComponents: DateTimeComponents.time, // repeat daily
-        );
-      } catch (e) {
-        debugPrint('exactAllowWhileIdle failed in attendance reminder, falling back to inexact: $e');
-        await _plugin.zonedSchedule(
-          _attendanceReminderId,
-          title,
-          body,
-          scheduled,
-          _attendanceDetails,
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-          uiLocalNotificationDateInterpretation:
-              UILocalNotificationDateInterpretation.absoluteTime,
-          matchDateTimeComponents: DateTimeComponents.time, // repeat daily
-        );
-      }
+      await _zonedSchedule(
+        _attendanceReminderId,
+        title,
+        body,
+        scheduled,
+        _attendanceDetails,
+        exact: true,
+        matchDateTimeComponents: DateTimeComponents.time, // repeat daily
+      );
     } catch (e) {
       debugPrint('scheduleAttendanceReminder failed: $e');
+    }
+  }
+
+  Future<void> _zonedSchedule(
+    int id,
+    String title,
+    String body,
+    tz.TZDateTime when,
+    NotificationDetails details, {
+    required bool exact,
+    DateTimeComponents? matchDateTimeComponents,
+  }) async {
+    var mode = AndroidScheduleMode.inexactAllowWhileIdle;
+    if (exact) {
+      final android = _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
+      if (await android?.canScheduleExactNotifications() == true) {
+        mode = AndroidScheduleMode.exactAllowWhileIdle;
+      }
+    }
+    Future<void> scheduleWith(AndroidScheduleMode mode) =>
+        _plugin.zonedSchedule(
+          id,
+          title,
+          body,
+          when,
+          details,
+          androidScheduleMode: mode,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+          matchDateTimeComponents: matchDateTimeComponents,
+        );
+    try {
+      await scheduleWith(mode);
+    } on PlatformException catch (e) {
+      // Permission may be revoked between the check and the native call.
+      if (mode != AndroidScheduleMode.exactAllowWhileIdle ||
+          e.code != 'exact_alarms_not_permitted') {
+        rethrow;
+      }
+      await scheduleWith(AndroidScheduleMode.inexactAllowWhileIdle);
     }
   }
 

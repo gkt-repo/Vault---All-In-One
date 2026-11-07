@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/backup/auto_backup_manager.dart';
+import 'core/backup/cloud_backup_service.dart';
 import 'core/notifications/notification_service.dart';
 import 'core/settings/settings_provider.dart';
 import 'core/shortcuts/feature_shortcut_controller.dart';
@@ -31,11 +32,22 @@ Future<void> main() async {
   // is needed here. When the reminder is off, init() runs lazily on the first
   // bill / vehicle notification usage — that's fine.
   if (settings.attendanceReminder) {
-    unawaited(NotificationService.instance.scheduleAttendanceReminder());
+    unawaited(
+      NotificationService.instance.requestPermissions().then((_) {
+        if (settings.attendanceReminder) {
+          return NotificationService.instance.scheduleAttendanceReminder();
+        }
+        return NotificationService.instance.cancelAttendanceReminder();
+      }),
+    );
   } else {
-    unawaited(NotificationService.instance.init()); // still init for bill/vehicle reminders
+    unawaited(
+      NotificationService.instance.init(),
+    ); // still init for bill/vehicle reminders
   }
   runApp(AllInOneApp(prefs: prefs, settings: settings));
+  unawaited(CloudBackupService.restoreSignIn());
+  unawaited(AutoBackupManager.configure(settings));
   unawaited(settings.initializeScreenshotProtection());
 }
 
@@ -75,6 +87,7 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
   // app; this covers an unlocked app left untouched in the foreground. The
   // per-space timeout is loaded on unlock; 0 disables the idle timer.
   Timer? _idleTimer;
+  Timer? _backupTimer;
   DateTime _lastInteraction = DateTime.now();
   int _idleMinutes = 0;
   bool _playStoreUpdateCheckStarted = false;
@@ -98,6 +111,7 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     _idleTimer?.cancel();
+    _backupTimer?.cancel();
     _session.removeListener(_onSessionChanged);
     _featureShortcuts.dispose();
     WidgetsBinding.instance.removeObserver(this);
@@ -109,16 +123,44 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
     if (_session.isUnlocked) {
       _startIdleWatch();
       if (!_session.isGuest) {
-        // ignore: unawaited_futures
-        AutoBackupManager.checkAndRun(widget.settings);
+        unawaited(_prepareBackup());
+        _backupTimer?.cancel();
+        _backupTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+          unawaited(_prepareBackup());
+        });
       }
     } else {
+      _backupTimer?.cancel();
+      _backupTimer = null;
+      widget.settings.activateBackupScope(null);
       _idleTimer?.cancel();
       _idleTimer = null;
       // Locked: unwind any pushed feature screens so the user lands on the auth
       // gate, not on a now-defunct screen still showing decrypted state (whose
       // DB access would throw StateError('No active space')).
       _navigatorKey.currentState?.popUntil((r) => r.isFirst);
+    }
+  }
+
+  Future<void> _prepareBackup() async {
+    if (!_session.isUnlocked || _session.isGuest) return;
+    final key = _session.masterKey;
+    bool isCurrent() =>
+        mounted &&
+        _session.isUnlocked &&
+        !_session.isGuest &&
+        identical(_session.masterKey, key);
+    try {
+      final scope = await AutoBackupManager.backupId();
+      if (!isCurrent()) return;
+      widget.settings.activateBackupScope(scope);
+      await AutoBackupManager.checkAndRun(
+        widget.settings,
+        scope: scope,
+        isSessionCurrent: isCurrent,
+      );
+    } catch (_) {
+      // Locking while a snapshot is being prepared invalidates the DB handle.
     }
   }
 
@@ -179,6 +221,8 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
     }
     if (state == AppLifecycleState.resumed) {
       unawaited(_applyHighRefreshRate());
+      unawaited(widget.settings.reload());
+      unawaited(_prepareBackup());
     }
   }
 

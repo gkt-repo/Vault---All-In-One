@@ -85,15 +85,15 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                   ],
                 ),
               ),
-              
+
               // Custom TabBar
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Container(
                   height: 46,
                   decoration: BoxDecoration(
-                    color: isDark 
-                        ? scheme.surfaceContainerHigh 
+                    color: isDark
+                        ? scheme.surfaceContainerHigh
                         : scheme.surfaceContainerLow,
                     borderRadius: BorderRadius.circular(24),
                   ),
@@ -103,7 +103,9 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                       color: scheme.surface,
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.05),
+                          color: Colors.black.withValues(
+                            alpha: isDark ? 0.2 : 0.05,
+                          ),
                           blurRadius: 8,
                           offset: const Offset(0, 2),
                         ),
@@ -130,9 +132,9 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                   ),
                 ),
               ),
-              
+
               const SizedBox(height: 16),
-              
+
               Expanded(
                 child: TabBarView(
                   children: [
@@ -170,26 +172,24 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    
+
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
         color: isDark ? scheme.surfaceContainerLow : scheme.surface,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.5),
-        ),
-        boxShadow: isDark ? [] : [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.02),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.5)),
+        boxShadow: isDark
+            ? []
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.02),
+                  blurRadius: 10,
+                  offset: const Offset(0, 4),
+                ),
+              ],
       ),
-      child: Column(
-        children: children,
-      ),
+      child: Column(children: children),
     );
   }
 
@@ -198,7 +198,9 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       height: 1,
       indent: 52,
       endIndent: 16,
-      color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.5),
+      color: Theme.of(
+        context,
+      ).colorScheme.outlineVariant.withValues(alpha: 0.5),
     );
   }
 
@@ -223,8 +225,14 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                 underline: const SizedBox(),
                 focusColor: Colors.transparent,
                 items: const [
-                  DropdownMenuItem(value: ThemeMode.system, child: Text('System')),
-                  DropdownMenuItem(value: ThemeMode.light, child: Text('Light')),
+                  DropdownMenuItem(
+                    value: ThemeMode.system,
+                    child: Text('System'),
+                  ),
+                  DropdownMenuItem(
+                    value: ThemeMode.light,
+                    child: Text('Light'),
+                  ),
                   DropdownMenuItem(value: ThemeMode.dark, child: Text('Dark')),
                 ],
                 onChanged: (mode) {
@@ -240,9 +248,14 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               leading: const Icon(Icons.attach_money_rounded),
               title: const Text('Currency symbol'),
               trailing: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
                 decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.5),
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.primaryContainer.withValues(alpha: 0.5),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
@@ -254,12 +267,14 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               ),
               onTap: () => _pickCurrency(context, settings),
               shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.vertical(bottom: Radius.circular(20)),
+                borderRadius: BorderRadius.vertical(
+                  bottom: Radius.circular(20),
+                ),
               ),
             ),
           ],
         ),
-        
+
         _sectionHeader('Home Screen'),
         _settingsGroup(
           children: [
@@ -273,7 +288,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                 Navigator.pop(context);
               },
               shape: RoundedRectangleBorder(
-                borderRadius: order.hiddenFeatures.isEmpty 
+                borderRadius: order.hiddenFeatures.isEmpty
                     ? BorderRadius.circular(20)
                     : const BorderRadius.vertical(top: Radius.circular(20)),
               ),
@@ -291,7 +306,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                 if (i > 0) _settingsDivider(),
                 ListTile(
                   leading: Icon(
-                    order.hiddenFeatures[i].icon, 
+                    order.hiddenFeatures[i].icon,
                     color: order.hiddenFeatures[i].color,
                     size: 20,
                   ),
@@ -301,12 +316,15 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                       visualDensity: VisualDensity.compact,
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                     ),
-                    onPressed: () => order.setHidden(order.hiddenFeatures[i].id, false),
+                    onPressed: () =>
+                        order.setHidden(order.hiddenFeatures[i].id, false),
                     child: const Text('Show'),
                   ),
                   shape: i == order.hiddenFeatures.length - 1
                       ? const RoundedRectangleBorder(
-                          borderRadius: BorderRadius.vertical(bottom: Radius.circular(20)),
+                          borderRadius: BorderRadius.vertical(
+                            bottom: Radius.circular(20),
+                          ),
                         )
                       : null,
                 ),
@@ -314,7 +332,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             ],
           ],
         ),
-        
+
         const SizedBox(height: 32),
         Center(
           child: Column(
@@ -346,7 +364,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   Widget _securityTab(BuildContext context, SettingsProvider settings) {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    
+
     return ListView(
       padding: const EdgeInsets.only(bottom: 32),
       children: [
@@ -372,7 +390,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             ),
             _settingsDivider(),
             const _AppLockSection(),
-            
+
             Builder(
               builder: (context) {
                 final session = context.watch<VaultSession>();
@@ -397,7 +415,10 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                                 ? 'Space opens automatically'
                                 : 'Password + fingerprint required',
                           ),
-                          trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                          trailing: const Icon(
+                            Icons.chevron_right_rounded,
+                            size: 20,
+                          ),
                           onTap: () =>
                               _configureStartupAuthentication(context, noAuth),
                         ),
@@ -407,7 +428,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                 );
               },
             ),
-            
+
             Builder(
               builder: (context) {
                 final session = context.watch<VaultSession>();
@@ -419,10 +440,15 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                       leading: const Icon(Icons.password_rounded),
                       title: const Text('Change password'),
                       subtitle: const Text('Re-lock with a new password'),
-                      trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                      trailing: const Icon(
+                        Icons.chevron_right_rounded,
+                        size: 20,
+                      ),
                       onTap: () => _changePassword(context),
                       shape: const RoundedRectangleBorder(
-                        borderRadius: BorderRadius.vertical(bottom: Radius.circular(20)),
+                        borderRadius: BorderRadius.vertical(
+                          bottom: Radius.circular(20),
+                        ),
                       ),
                     ),
                   ],
@@ -431,7 +457,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             ),
           ],
         ),
-        
+
         _sectionHeader('Session'),
         Builder(
           builder: (context) {
@@ -458,7 +484,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             );
           },
         ),
-        
+
         Builder(
           builder: (context) {
             final session = context.watch<VaultSession>();
@@ -470,8 +496,8 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                 Container(
                   margin: const EdgeInsets.symmetric(horizontal: 16),
                   decoration: BoxDecoration(
-                    color: isDark 
-                        ? scheme.errorContainer.withValues(alpha: 0.2) 
+                    color: isDark
+                        ? scheme.errorContainer.withValues(alpha: 0.2)
                         : scheme.errorContainer.withValues(alpha: 0.5),
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(
@@ -559,12 +585,14 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               trailing: const Icon(Icons.chevron_right_rounded, size: 20),
               onTap: () => _importLocalBackup(context),
               shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.vertical(bottom: Radius.circular(20)),
+                borderRadius: BorderRadius.vertical(
+                  bottom: Radius.circular(20),
+                ),
               ),
             ),
           ],
         ),
-        
+
         _sectionHeader('Cloud Backup (Google Drive)'),
         _settingsGroup(
           children: [
@@ -622,21 +650,29 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                         child: const Text('Sign out'),
                       ),
                       shape: const RoundedRectangleBorder(
-                        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+                        borderRadius: BorderRadius.vertical(
+                          top: Radius.circular(20),
+                        ),
                       ),
                     ),
                     _settingsDivider(),
                     ListTile(
                       leading: const Icon(Icons.cloud_upload_rounded),
                       title: const Text('Back up now'),
-                      trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                      trailing: const Icon(
+                        Icons.chevron_right_rounded,
+                        size: 20,
+                      ),
                       onTap: () => _runCloudBackup(context, settings),
                     ),
                     _settingsDivider(),
                     ListTile(
                       leading: const Icon(Icons.cloud_download_rounded),
                       title: const Text('Restore from cloud'),
-                      trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                      trailing: const Icon(
+                        Icons.chevron_right_rounded,
+                        size: 20,
+                      ),
                       onTap: () => _runCloudRestore(context),
                     ),
                     _settingsDivider(),
@@ -646,9 +682,12 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                       subtitle: Text(
                         settings.cloudBackupSchedule == 'none'
                             ? 'Off'
-                            : '${settings.cloudBackupSchedule[0].toUpperCase()}${settings.cloudBackupSchedule.substring(1)}',
+                            : '${settings.cloudBackupSchedule[0].toUpperCase()}${settings.cloudBackupSchedule.substring(1)} · prepares while unlocked, uploads in background',
                       ),
-                      trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                      trailing: const Icon(
+                        Icons.chevron_right_rounded,
+                        size: 20,
+                      ),
                       onTap: () => _pickBackupSchedule(context, settings),
                     ),
                     if (settings.lastCloudBackupTime != null) ...[
@@ -657,7 +696,9 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                         leading: const Icon(Icons.history_rounded),
                         title: const Text('Last backup'),
                         subtitle: Text(
-                          DateFormat('MMM d, y, h:mm a').format(settings.lastCloudBackupTime!),
+                          DateFormat(
+                            'MMM d, y, h:mm a',
+                          ).format(settings.lastCloudBackupTime!),
                         ),
                       ),
                     ],
@@ -665,9 +706,14 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                     ListTile(
                       leading: const Icon(Icons.delete_outline_rounded),
                       title: const Text('Delete cloud backup'),
-                      trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                      trailing: const Icon(
+                        Icons.chevron_right_rounded,
+                        size: 20,
+                      ),
                       shape: const RoundedRectangleBorder(
-                        borderRadius: BorderRadius.vertical(bottom: Radius.circular(20)),
+                        borderRadius: BorderRadius.vertical(
+                          bottom: Radius.circular(20),
+                        ),
                       ),
                       onTap: () async {
                         final messenger = ScaffoldMessenger.of(context);
@@ -687,7 +733,9 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                               ),
                               FilledButton(
                                 style: FilledButton.styleFrom(
-                                  backgroundColor: Theme.of(context).colorScheme.error,
+                                  backgroundColor: Theme.of(
+                                    context,
+                                  ).colorScheme.error,
                                 ),
                                 onPressed: () => Navigator.pop(context, true),
                                 child: const Text('Delete'),
@@ -697,9 +745,13 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                         );
                         if (confirm != true) return;
                         try {
-                          await CloudBackupService.deleteOldBackups(keepCount: 0);
+                          await CloudBackupService.deleteOldBackups(
+                            keepCount: 0,
+                          );
                           messenger.showSnackBar(
-                            const SnackBar(content: Text('Cloud backup deleted')),
+                            const SnackBar(
+                              content: Text('Cloud backup deleted'),
+                            ),
                           );
                         } catch (e) {
                           messenger.showSnackBar(
@@ -725,8 +777,22 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     SettingsProvider settings,
   ) async {
     final currencies = [
-      'USD', 'EUR', 'GBP', 'JPY', 'INR', 'AUD', 'CAD', 'CHF', 
-      'CNY', 'RUB', 'KRW', 'BRL', 'MXN', 'ZAR', 'SGD', 'NZD'
+      'USD',
+      'EUR',
+      'GBP',
+      'JPY',
+      'INR',
+      'AUD',
+      'CAD',
+      'CHF',
+      'CNY',
+      'RUB',
+      'KRW',
+      'BRL',
+      'MXN',
+      'ZAR',
+      'SGD',
+      'NZD',
     ]..sort();
     final current = settings.currency;
 
@@ -753,15 +819,18 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                 itemCount: currencies.length,
                 itemBuilder: (context, index) {
                   final code = currencies[index];
-                  final sym = NumberFormat.simpleCurrency(name: code).currencySymbol;
+                  final sym = NumberFormat.simpleCurrency(
+                    name: code,
+                  ).currencySymbol;
                   return ListTile(
                     leading: Text(
                       sym,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     title: Text(code),
-                    trailing:
-                        current == sym ? const Icon(Icons.check_rounded) : null,
+                    trailing: current == sym
+                        ? const Icon(Icons.check_rounded)
+                        : null,
                     onTap: () => Navigator.pop(context, sym),
                   );
                 },
@@ -815,30 +884,51 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     );
     if (schedule == null || schedule == settings.cloudBackupSchedule) return;
 
-    if (schedule == 'none') {
-      await CloudBackupService.setAutoBackupPassword(null);
-      settings.cloudBackupSchedule = schedule;
-      return;
-    }
+    try {
+      if (schedule == 'none') {
+        await CloudBackupService.setAutoBackupPassword(null);
+        settings.cloudBackupSchedule = schedule;
+        await AutoBackupManager.configure(settings);
+        return;
+      }
 
-    if (!context.mounted) return;
+      if (!context.mounted) return;
 
-    final password = await _promptForBackupPassword(
-      context,
-      'Auto Backup Setup',
-      'Enter a password to encrypt your automatic cloud backups. This will be stored securely on this device.',
-    );
+      final password = await _promptForBackupPassword(
+        context,
+        'Auto Backup Setup',
+        'Enter a password to encrypt your automatic cloud backups. This will be stored securely on this device.',
+      );
 
-    if (password != null && password.isNotEmpty) {
-      await CloudBackupService.setAutoBackupPassword(password);
-      settings.cloudBackupSchedule = schedule;
-      // Trigger an immediate backup check if one is due
-      if (settings.isCloudBackupDue && context.mounted) {
-        final session = context.read<VaultSession>();
-        if (!session.isGuest) {
-          // ignore: unawaited_futures
-          AutoBackupManager.checkAndRun(settings);
+      if (password != null && password.isNotEmpty) {
+        await CloudBackupService.setAutoBackupPassword(password);
+        settings.cloudBackupSchedule = schedule;
+        await AutoBackupManager.configure(settings);
+        // Refresh the encrypted snapshot even when the next upload is not due.
+        if (context.mounted) {
+          final session = context.read<VaultSession>();
+          if (!session.isGuest) {
+            final key = session.masterKey;
+            final scope = await AutoBackupManager.backupId();
+            if (!session.isUnlocked || !identical(session.masterKey, key))
+              return;
+            settings.activateBackupScope(scope);
+            await AutoBackupManager.checkAndRun(
+              settings,
+              scope: scope,
+              isSessionCurrent: () =>
+                  session.isUnlocked &&
+                  !session.isGuest &&
+                  identical(session.masterKey, key),
+            );
+          }
         }
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not update automatic backup: $e')),
+        );
       }
     }
   }
@@ -932,7 +1022,9 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: theme.colorScheme.errorContainer.withValues(alpha: 0.5),
+                        color: theme.colorScheme.errorContainer.withValues(
+                          alpha: 0.5,
+                        ),
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Row(
@@ -1085,7 +1177,9 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                             return;
                           }
                           if (newPw != confirmCtrl.text) {
-                            setState(() => error = 'New passwords do not match');
+                            setState(
+                              () => error = 'New passwords do not match',
+                            );
                             return;
                           }
                           setState(() {
@@ -1215,7 +1309,11 @@ class _SettingsSheetState extends State<_SettingsSheet> {
 
   // Backup actions (unchanged logic)
 
-  Future<String?> _promptForBackupPassword(BuildContext context, String title, String message) async {
+  Future<String?> _promptForBackupPassword(
+    BuildContext context,
+    String title,
+    String message,
+  ) async {
     return showDialog<String>(
       context: context,
       builder: (context) {
@@ -1254,7 +1352,11 @@ class _SettingsSheetState extends State<_SettingsSheet> {
 
   Future<void> _exportLocalBackup(BuildContext context) async {
     final messenger = ScaffoldMessenger.of(context);
-    final password = await _promptForBackupPassword(context, 'Export Backup', 'Enter a strong password to encrypt this backup file.');
+    final password = await _promptForBackupPassword(
+      context,
+      'Export Backup',
+      'Enter a strong password to encrypt this backup file.',
+    );
     if (password == null) return;
     try {
       final file = await BackupService.export(password);
@@ -1277,9 +1379,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   Future<void> _importLocalBackup(BuildContext context) async {
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final result = await FilePicker.platform.pickFiles(
-        type: FileType.any,
-      );
+      final result = await FilePicker.platform.pickFiles(type: FileType.any);
       if (result == null || result.files.single.path == null) return;
       final file = File(result.files.single.path!);
       await _promptAndRestoreBackup(context, file);
@@ -1288,26 +1388,50 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     }
   }
 
-  Future<void> _runCloudBackup(BuildContext context, SettingsProvider settings) async {
+  Future<void> _runCloudBackup(
+    BuildContext context,
+    SettingsProvider settings,
+  ) async {
     final messenger = ScaffoldMessenger.of(context);
-    final password = await _promptForBackupPassword(context, 'Cloud Backup', 'Enter a password to encrypt this cloud backup.');
+    final password = await _promptForBackupPassword(
+      context,
+      'Cloud Backup',
+      'Enter a password to encrypt this cloud backup.',
+    );
     if (password == null) return;
+    if (!context.mounted) return;
+    final session = context.read<VaultSession>();
+    final key = session.masterKey;
+    File? file;
     try {
       showDialog(
         context: context,
         barrierDismissible: false,
         builder: (_) => const Center(child: CircularProgressIndicator()),
       );
-      final file = await BackupService.export(password);
-      await CloudBackupService.upload(await file.readAsBytes());
-      settings.lastCloudBackupTime = DateTime.now();
+      final scope = await AutoBackupManager.backupId();
+      file = await BackupService.export(password);
+      if (!session.isUnlocked || !identical(session.masterKey, key)) {
+        throw BackupException(
+          'Vault locked during backup. Please unlock and try again.',
+        );
+      }
+      await CloudBackupService.upload(
+        await file.readAsBytes(),
+        backupId: scope,
+      );
+      await settings.recordCloudBackup(scope, DateTime.now());
       if (context.mounted) Navigator.pop(context); // pop loading
       messenger.showSnackBar(
         const SnackBar(content: Text('Cloud backup completed successfully')),
       );
     } catch (e) {
       if (context.mounted) Navigator.pop(context); // pop loading
-      messenger.showSnackBar(SnackBar(content: Text('Cloud backup failed: $e')));
+      messenger.showSnackBar(
+        SnackBar(content: Text('Cloud backup failed: $e')),
+      );
+    } finally {
+      if (file != null && await file.exists()) await file.delete();
     }
   }
 
@@ -1329,11 +1453,11 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       }
       final bytes = await CloudBackupService.download(backups.first.fileId);
       if (context.mounted) Navigator.pop(context); // pop loading
-      
+
       final tempDir = await getTemporaryDirectory();
       final file = File('${tempDir.path}/cloud_restore.aio');
       await file.writeAsBytes(bytes);
-      
+
       if (context.mounted) {
         await _promptAndRestoreBackup(context, file);
       }
@@ -1343,10 +1467,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     }
   }
 
-  Future<void> _promptAndRestoreBackup(
-    BuildContext context,
-    File file,
-  ) async {
+  Future<void> _promptAndRestoreBackup(BuildContext context, File file) async {
     final messenger = ScaffoldMessenger.of(context);
     await showDialog<void>(
       context: context,
@@ -1416,7 +1537,8 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                                 isRestoring = false;
                                 if (e is BackupException &&
                                     e.message.contains('Wrong passphrase')) {
-                                  errorText = 'Incorrect password, please try again';
+                                  errorText =
+                                      'Incorrect password, please try again';
                                 } else {
                                   errorText = e.toString();
                                 }
@@ -1496,8 +1618,9 @@ class _AppLockSectionState extends State<_AppLockSection> {
           for (final entry in options.entries)
             ListTile(
               title: Text(entry.value),
-              trailing:
-                  current == entry.key ? const Icon(Icons.check_rounded) : null,
+              trailing: current == entry.key
+                  ? const Icon(Icons.check_rounded)
+                  : null,
               onTap: () => Navigator.pop(context, entry.key),
             ),
           const SizedBox(height: 16),

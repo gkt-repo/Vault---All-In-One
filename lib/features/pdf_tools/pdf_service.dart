@@ -407,8 +407,9 @@ class PdfService {
     try {
       for (final entry in byPage.entries) {
         final pageIndex = entry.key;
-        await _eraseBestEffort(
-            editor, pageIndex, [for (final m in entry.value) m.rect]);
+        // eraseRegions is intentionally skipped: it mutates the PDF content
+        // stream, which can cause surrounding text to reflow and shift. The
+        // opaque stamp below visually replaces the old text either way.
         for (final m in entry.value) {
           final (bg, fg) = colors[m]!;
           final widthPx = (m.rect.width * renderScale).clamp(8, 4000);
@@ -435,40 +436,14 @@ class PdfService {
     return out;
   }
 
-  /// Tries to truly erase [rects] from [page]'s content stream (glyph-level
-  /// removal). The engine only supports this for simple (single-byte)
-  /// fonts — most modern PDF producers (Word, LibreOffice, browser
-  /// print-to-PDF, …) embed composite/Type0 fonts even for plain text, so
-  /// this fails there and throws. In that case we don't propagate the
-  /// error: the caller always stamps an opaque, color-matched box over the
-  /// same region right after this, which visually replaces the old text
-  /// either way — this step is just a bonus when the font allows it, not a
-  /// dependency. Falls back to erasing one rect at a time so a mix of
-  /// erasable/non-erasable regions on the same page doesn't lose the ones
-  /// that *do* work.
-  Future<void> _eraseBestEffort(
-      PdfEditor editor, int page, List<PdfRect> rects) async {
-    try {
-      await editor.eraseRegions(page, rects);
-    } on PdfError {
-      for (final r in rects) {
-        try {
-          await editor.eraseRegions(page, [r]);
-        } on PdfError {
-          // Left to the opaque stamp to visually cover.
-        }
-      }
-    }
-  }
-
-  double _luminance(Color c) =>
+  static double _luminance(Color c) =>
       0.299 * c.r * 255 + 0.587 * c.g * 255 + 0.114 * c.b * 255;
 
   /// Samples the background color (mode of the box's corner pixels) and the
   /// foreground/ink color (average of pixels that contrast against the
   /// background) within the pixel box `[left, top, left+w, top+h)` of an
   /// RGBA buffer of size `imgW x imgH`.
-  (Color bg, Color fg) _sampleColors(
+  static (Color bg, Color fg) _sampleColors(
     Uint8List rgba,
     int imgW,
     int imgH,
@@ -520,7 +495,7 @@ class PdfService {
   /// Composites [image] over an opaque white backdrop of the same size, so
   /// any transparent pixels (a page with no explicit background fill) read
   /// as white rather than whatever their RGB channels happen to hold.
-  Future<ui.Image> _compositeOnWhite(ui.Image image) async {
+  static Future<ui.Image> _compositeOnWhite(ui.Image image) async {
     final w = image.width.toDouble();
     final h = image.height.toDouble();
     final recorder = ui.PictureRecorder();
@@ -531,6 +506,176 @@ class PdfService {
     final picture = recorder.endRecording();
     return picture.toImage(image.width, image.height);
   }
+
+  /// Samples the background and foreground colors from [png] (an already-
+  /// rendered page image in PNG bytes) within the upright-mapped region of
+  /// [rect] for [info]. Used for the instant-preview overlay so the new
+  /// text appears with the correct colors before the PDF is re-saved.
+  /// Returns white/black defaults on any decoding or bounds error.
+  static Future<(Color, Color)> sampleColorsFromPng(
+    Uint8List png,
+    PdfRect rect,
+    PdfPageInfo info,
+  ) async {
+    final codec = await ui.instantiateImageCodec(png);
+    final frame = await codec.getNextFrame();
+    codec.dispose();
+    final imgW = frame.image.width;
+    final imgH = frame.image.height;
+    final composited = await _compositeOnWhite(frame.image);
+    frame.image.dispose();
+    final byteData =
+        await composited.toByteData(format: ui.ImageByteFormat.rawRgba);
+    composited.dispose();
+    if (byteData == null) {
+      return (const Color(0xFFFFFFFF), const Color(0xFF000000));
+    }
+    final rgba = byteData.buffer.asUint8List();
+    final box = mapRectToUpright(rect, info);
+    final scaleX = imgW / info.effectiveWidth;
+    final scaleY = imgH / info.effectiveHeight;
+    final left = (box.left * scaleX).floor();
+    final right = ((box.left + box.width) * scaleX).ceil();
+    final top = (box.top * scaleY).floor();
+    final bottom = ((box.top + box.height) * scaleY).ceil();
+    return _sampleColors(
+      rgba,
+      imgW,
+      imgH,
+      left,
+      top,
+      (right - left).clamp(1, imgW),
+      (bottom - top).clamp(1, imgH),
+    );
+  }
+
+  /// Samples the exact color at [displayPoint] within a page container of
+  /// [displaySize], mapped to the pixel grid of [png].
+  static Future<Color> sampleColorAtPoint(
+    Uint8List png,
+    Offset displayPoint,
+    Size displaySize,
+  ) async {
+    if (displaySize.width <= 0 || displaySize.height <= 0) {
+      return const Color(0xFFFFFFFF);
+    }
+    final codec = await ui.instantiateImageCodec(png);
+    final frame = await codec.getNextFrame();
+    codec.dispose();
+    final imgW = frame.image.width;
+    final imgH = frame.image.height;
+    final composited = await _compositeOnWhite(frame.image);
+    frame.image.dispose();
+    final byteData =
+        await composited.toByteData(format: ui.ImageByteFormat.rawRgba);
+    composited.dispose();
+    if (byteData == null) return const Color(0xFFFFFFFF);
+
+    final rgba = byteData.buffer.asUint8List();
+    final clampedX = displayPoint.dx.clamp(0.0, displaySize.width - 0.1);
+    final clampedY = displayPoint.dy.clamp(0.0, displaySize.height - 0.1);
+    final x = ((clampedX / displaySize.width) * imgW)
+        .floor()
+        .clamp(0, imgW - 1);
+    final y = ((clampedY / displaySize.height) * imgH)
+        .floor()
+        .clamp(0, imgH - 1);
+    final i = (y * imgW + x) * 4;
+    return Color.fromARGB(255, rgba[i], rgba[i + 1], rgba[i + 2]);
+  }
+
+  /// Detects background color, text color, estimated font size, and boldness
+  /// (stroke weight) heuristic from [rect] on [png].
+  static Future<({
+    Color bg,
+    Color fg,
+    double fontSize,
+    bool isBold,
+  })> detectFontProperties(
+    Uint8List png,
+    PdfRect rect,
+    PdfPageInfo info,
+  ) async {
+    final (bg, fg) = await sampleColorsFromPng(png, rect, info);
+    final box = mapRectToUpright(rect, info);
+    final fontSize = (box.height * 0.85).clamp(8.0, 72.0);
+
+    var isBold = false;
+    try {
+      final codec = await ui.instantiateImageCodec(png);
+      final frame = await codec.getNextFrame();
+      codec.dispose();
+      final imgW = frame.image.width;
+      final imgH = frame.image.height;
+      final composited = await _compositeOnWhite(frame.image);
+      frame.image.dispose();
+      final byteData =
+          await composited.toByteData(format: ui.ImageByteFormat.rawRgba);
+      composited.dispose();
+
+      if (byteData != null) {
+        final rgba = byteData.buffer.asUint8List();
+        final scaleX = imgW / info.effectiveWidth;
+        final scaleY = imgH / info.effectiveHeight;
+        final left = (box.left * scaleX).floor().clamp(0, imgW - 1);
+        final right = ((box.left + box.width) * scaleX).ceil().clamp(1, imgW);
+        final top = (box.top * scaleY).floor().clamp(0, imgH - 1);
+        final bottom = ((box.top + box.height) * scaleY).ceil().clamp(1, imgH);
+
+        final bgLum = _luminance(bg);
+        var contrastPixels = 0;
+        var totalPixels = 0;
+        for (var y = top; y < bottom; y++) {
+          for (var x = left; x < right; x++) {
+            final i = (y * imgW + x) * 4;
+            final c = Color.fromARGB(255, rgba[i], rgba[i + 1], rgba[i + 2]);
+            if ((_luminance(c) - bgLum).abs() > 40) {
+              contrastPixels++;
+            }
+            totalPixels++;
+          }
+        }
+        if (totalPixels > 0) {
+          final density = contrastPixels / totalPixels;
+          isBold = density > 0.30;
+        }
+      }
+    } catch (_) {}
+
+    return (
+      bg: bg,
+      fg: fg,
+      fontSize: fontSize,
+      isBold: isBold,
+    );
+  }
+
+  /// Stamps a single image patch [patchPng] onto [pageIndex] at [rect] and
+  /// returns the edited PDF file.
+  Future<File> stampImagePatch(
+    File pdf,
+    int pageIndex,
+    Uint8List patchPng,
+    PdfRect rect, {
+    String? password,
+  }) async {
+    final out = await _outFile('edited');
+    final sink = await FileSink.create(out);
+    final editor = await _engine.edit(FileSource(pdf), password: password);
+    try {
+      await editor.addImageStamp(
+        pageIndex,
+        MemorySource(patchPng),
+        rect: rect,
+      );
+      await editor.save(sink);
+    } finally {
+      await editor.dispose();
+      await sink.close();
+    }
+    return out;
+  }
+
 
   /// Rasterizes [text] into a PNG of exactly `widthPx x heightPx`, filled
   /// with [bg] and the text drawn in [fg], shrinking the font size to fit.
@@ -553,16 +698,28 @@ class PdfService {
       tp = TextPainter(
         text: TextSpan(
           text: text,
-          style: TextStyle(color: fg, fontSize: fontSize),
+          style: TextStyle(
+            color: fg,
+            fontSize: fontSize,
+            // Use a reliably-bundled font so characters never render as
+            // replacement boxes (□) on devices whose system font lacks the
+            // required glyphs.
+            fontFamily: 'Roboto',
+            fontFamilyFallback: const ['sans-serif'],
+          ),
         ),
         textDirection: TextDirection.ltr,
         maxLines: 1,
-      )..layout(maxWidth: double.infinity);
+      )..layout(maxWidth: w);
       if ((tp.width <= w && tp.height <= h) || fontSize <= 4) break;
       fontSize -= 1;
     }
-    final dy = ((h - tp.height) / 2).clamp(0, h);
-    tp.paint(canvas, Offset(0, dy.toDouble()));
+    // PDF text is positioned by baseline (roughly 80–85 % from the top of
+    // the glyph bounding box). Pinning to near the bottom of the patch
+    // matches that convention better than centre-alignment, with a small
+    // descender reserve so tall caps aren't clipped.
+    final dy = (h - tp.height - h * 0.05).clamp(0.0, h - tp.height);
+    tp.paint(canvas, Offset(0, dy));
 
     final picture = recorder.endRecording();
     final image = await picture.toImage(w.ceil(), h.ceil());

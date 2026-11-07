@@ -17,6 +17,11 @@ import 'packing/packing_screen.dart';
 import 'pantry/pantry_screen.dart';
 import 'password/password_screen.dart';
 import 'pdf_tools/pdf_tools_screen.dart';
+import 'pdf_tools/tools/compress_secure_screen.dart';
+import 'pdf_tools/tools/convert_screen.dart';
+import 'pdf_tools/tools/merge_split_screen.dart';
+import 'pdf_tools/tools/organize_pages_screen.dart';
+import 'pdf_tools/tools/text_editor_screen.dart';
 import 'planner/planner_screen.dart';
 import 'qr/qr_screen.dart';
 import 'random_picker/random_picker_screen.dart';
@@ -176,6 +181,100 @@ class FeatureRegistry {
         'image',
       ],
       builder: PdfToolsScreen.new,
+    ),
+    FeatureMeta(
+      id: 'pdf_text_editor',
+      title: 'PDF Text Editor',
+      subtitle: 'Find & replace text, layout preserved',
+      icon: Icons.edit_note_rounded,
+      color: Color(0xFFB71C1C),
+      tier: 2,
+      keywords: [
+        'pdf',
+        'text',
+        'editor',
+        'find',
+        'replace',
+        'edit',
+        'word',
+        'change',
+        'modify',
+      ],
+      builder: TextEditorScreen.new,
+    ),
+    FeatureMeta(
+      id: 'pdf_organize',
+      title: 'Organize PDF Pages',
+      subtitle: 'Reorder, rotate & delete pages',
+      icon: Icons.dashboard_customize_rounded,
+      color: Color(0xFFB71C1C),
+      tier: 2,
+      keywords: [
+        'pdf',
+        'organize',
+        'pages',
+        'reorder',
+        'rotate',
+        'delete',
+        'page',
+      ],
+      builder: OrganizePagesScreen.new,
+    ),
+    FeatureMeta(
+      id: 'pdf_merge_split',
+      title: 'Merge & Split PDF',
+      subtitle: 'Combine PDFs or split one apart',
+      icon: Icons.merge_rounded,
+      color: Color(0xFFB71C1C),
+      tier: 2,
+      keywords: [
+        'pdf',
+        'merge',
+        'split',
+        'combine',
+        'join',
+        'separate',
+        'extract',
+      ],
+      builder: MergeSplitScreen.new,
+    ),
+    FeatureMeta(
+      id: 'pdf_convert',
+      title: 'Convert PDF',
+      subtitle: 'Images → PDF and PDF → images',
+      icon: Icons.swap_horiz_rounded,
+      color: Color(0xFFB71C1C),
+      tier: 2,
+      keywords: [
+        'pdf',
+        'convert',
+        'image',
+        'jpg',
+        'png',
+        'pdf to image',
+        'image to pdf',
+      ],
+      builder: ConvertScreen.new,
+    ),
+    FeatureMeta(
+      id: 'pdf_compress_secure',
+      title: 'Compress & Secure PDF',
+      subtitle: 'Shrink, password-protect or unlock',
+      icon: Icons.lock_rounded,
+      color: Color(0xFFB71C1C),
+      tier: 2,
+      keywords: [
+        'pdf',
+        'compress',
+        'secure',
+        'password',
+        'lock',
+        'unlock',
+        'encrypt',
+        'decrypt',
+        'shrink',
+      ],
+      builder: CompressSecureScreen.new,
     ),
     FeatureMeta(
       id: 'unit',

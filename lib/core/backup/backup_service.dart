@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -7,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 
 import '../db/app_database.dart';
+import '../notifications/reminder_reconciler.dart';
 import '../vault/crypto.dart';
 import '../vault/media_store.dart';
 
@@ -65,6 +67,7 @@ class BackupService {
 
   static const String _dbKeyInfo = 'all-in-one/backup/db/v1';
   static const String _mediaKeyInfo = 'all-in-one/backup/media/v1';
+  static Future<void> _operationTail = Future<void>.value();
 
   // Tables never carried across in a merge: SQLite bookkeeping and the per-space
   // UI layout (merging it would clobber the target space's arrangement).
@@ -78,7 +81,24 @@ class BackupService {
 
   /// Export the open space to a fresh `.aio` file in the temp directory,
   /// encrypted under [password], and return it for the caller to share/save.
-  static Future<File> export(String password) async {
+  static Future<File> export(String password) =>
+      _serialize(() => _export(password));
+
+  // Export and restore both attach a database as `bak` on the same connection.
+  // Keep manual backups, scheduled snapshots and restores from overlapping.
+  static Future<T> _serialize<T>(Future<T> Function() action) {
+    final result = Completer<T>();
+    _operationTail = _operationTail.then((_) async {
+      try {
+        result.complete(await action());
+      } catch (e, stack) {
+        result.completeError(e, stack);
+      }
+    });
+    return result.future;
+  }
+
+  static Future<File> _export(String password) async {
     if (password.isEmpty) throw BackupException('Enter a passphrase');
     if (!AppDatabase.instance.isOpen) {
       throw BackupException('No space is open to back up');
@@ -92,17 +112,22 @@ class BackupService {
     //    sqlcipher_export. The intermediate file is a *SQLCipher* database
     //    (encrypted with dbKeyBackup), so no plaintext DB ever hits disk.
     final tmpDir = await getTemporaryDirectory();
-    final exportDbPath =
-        p.join(tmpDir.path, 'aio_export_${_rand()}.db');
-    await db.rawQuery('ATTACH DATABASE ? AS bak KEY ?',
-        [exportDbPath, keys.dbKey]);
+    final exportDbPath = p.join(tmpDir.path, 'aio_export_${_rand()}.db');
+    late Uint8List encDb;
     try {
-      await db.rawQuery("SELECT sqlcipher_export('bak')");
+      await db.rawQuery('ATTACH DATABASE ? AS bak KEY ?', [
+        exportDbPath,
+        keys.dbKey,
+      ]);
+      try {
+        await db.rawQuery("SELECT sqlcipher_export('bak')");
+      } finally {
+        await db.execute('DETACH DATABASE bak');
+      }
+      encDb = await File(exportDbPath).readAsBytes();
     } finally {
-      await db.execute('DETACH DATABASE bak');
+      await _secureDelete(exportDbPath);
     }
-    final encDb = await File(exportDbPath).readAsBytes();
-    await _secureDelete(exportDbPath);
 
     // 2. Decrypt every media blob and re-encrypt it under the backup media key.
     final media = await MediaStore.instance.exportAll();
@@ -141,7 +166,7 @@ class BackupService {
 
     final stamp = DateTime.now();
     final name =
-        'AllInOne-${stamp.year}${_pad2(stamp.month)}${_pad2(stamp.day)}-${_pad2(stamp.hour)}${_pad2(stamp.minute)}.$fileExtension';
+        'AllInOne-${stamp.year}${_pad2(stamp.month)}${_pad2(stamp.day)}-${_pad2(stamp.hour)}${_pad2(stamp.minute)}-${_rand()}.$fileExtension';
     final out = File(p.join(tmpDir.path, name));
     await out.writeAsBytes(w.take(), flush: true);
     return out;
@@ -152,8 +177,13 @@ class BackupService {
   /// Merge the `.aio` file at [bytes] into the currently-open space, unlocking
   /// it with [password]. Rows are merged by primary key (re-importing the same
   /// backup is idempotent); media is rebuilt so `enc:` references resolve.
-  static Future<RestoreResult> restore(
-      Uint8List bytes, String password) async {
+  static Future<RestoreResult> restore(Uint8List bytes, String password) =>
+      _serialize(() => _restore(bytes, password));
+
+  static Future<RestoreResult> _restore(
+    Uint8List bytes,
+    String password,
+  ) async {
     if (password.isEmpty) throw BackupException('Enter the passphrase');
     if (!AppDatabase.instance.isOpen) {
       throw BackupException('Open a space first, then restore into it');
@@ -165,7 +195,8 @@ class BackupService {
     }
     final Map<String, Object?> header;
     try {
-      header = jsonDecode(utf8.decode(r.bytes(r.u32()))) as Map<String, Object?>;
+      header =
+          jsonDecode(utf8.decode(r.bytes(r.u32()))) as Map<String, Object?>;
     } catch (_) {
       throw BackupException('Backup file is corrupt');
     }
@@ -194,15 +225,18 @@ class BackupService {
     final db = await AppDatabase.instance.database;
     var rowsMerged = 0;
     try {
-      await db.rawQuery('ATTACH DATABASE ? AS bak KEY ?',
-          [stageDbPath, keys.dbKey]);
+      await db.rawQuery('ATTACH DATABASE ? AS bak KEY ?', [
+        stageDbPath,
+        keys.dbKey,
+      ]);
       try {
         // A wrong passphrase yields a wrong key: the first read of the attached
         // DB fails to decrypt. Treat any failure here as bad passphrase/corrupt.
         List<Map<String, Object?>> tables;
         try {
           tables = await db.rawQuery(
-              "SELECT name FROM bak.sqlite_master WHERE type='table'");
+            "SELECT name FROM bak.sqlite_master WHERE type='table'",
+          );
         } catch (_) {
           throw BackupException('Wrong passphrase or corrupt backup');
         }
@@ -230,6 +264,7 @@ class BackupService {
     }
     VaultCrypto.zero(keys.mediaKey);
 
+    await ReminderReconciler.rebuild(db);
     return RestoreResult(rowsMerged: rowsMerged, mediaRestored: mediaRestored);
   }
 
@@ -273,13 +308,15 @@ class BackupService {
         'ON CONFLICT($target) DO ${updates.isEmpty ? 'NOTHING' : 'UPDATE SET $updates'}',
       );
     }
-    final count = await txn
-        .rawQuery('SELECT COUNT(*) AS n FROM bak."$table"');
+    final count = await txn.rawQuery('SELECT COUNT(*) AS n FROM bak."$table"');
     return (count.first['n'] as int?) ?? 0;
   }
 
   static Future<List<String>> _columns(
-      DatabaseExecutor db, String schema, String table) async {
+    DatabaseExecutor db,
+    String schema,
+    String table,
+  ) async {
     final rows = await db.rawQuery('PRAGMA $schema.table_info("$table")');
     return [for (final r in rows) r['name'] as String];
   }
@@ -361,12 +398,8 @@ class _Writer {
 
   void bytes(List<int> v) => _b.add(v);
   void u16(int v) => _b.add([(v >> 8) & 0xFF, v & 0xFF]);
-  void u32(int v) => _b.add([
-        (v >> 24) & 0xFF,
-        (v >> 16) & 0xFF,
-        (v >> 8) & 0xFF,
-        v & 0xFF,
-      ]);
+  void u32(int v) =>
+      _b.add([(v >> 24) & 0xFF, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF]);
   Uint8List take() => _b.toBytes();
 }
 

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:googleapis/drive/v3.dart' as drive;
 import 'package:http/http.dart' as http;
@@ -85,10 +86,21 @@ class CloudBackupService {
 
   // ---- Authentication ------------------------------------------------------
 
-  static Stream<GoogleSignInAccount?> get userStream => _googleSignIn.onCurrentUserChanged;
+  static Stream<GoogleSignInAccount?> get userStream =>
+      _googleSignIn.onCurrentUserChanged;
 
   /// Returns the currently signed-in Google account, or null if not signed in.
   static GoogleSignInAccount? get currentAccount => _googleSignIn.currentUser;
+
+  /// Restore credentials without ever opening interactive UI in a worker.
+  static Future<GoogleSignInAccount?> restoreSignIn() async {
+    if (currentAccount != null) return currentAccount;
+    try {
+      return await _googleSignIn.signInSilently();
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Signs in silently first; falls back to the interactive flow if needed.
   /// Returns the signed-in account.
@@ -100,7 +112,7 @@ class CloudBackupService {
     } catch (e) {
       // Ignored: If silent sign-in throws, we fall back to normal sign-in.
     }
-    
+
     if (account == null) {
       try {
         account = await _googleSignIn.signIn();
@@ -110,7 +122,7 @@ class CloudBackupService {
         );
       }
     }
-    
+
     if (account == null) {
       throw CloudBackupException('Google sign-in was cancelled');
     }
@@ -124,14 +136,20 @@ class CloudBackupService {
 
   // ---- Drive API -----------------------------------------------------------
 
-  static Future<drive.DriveApi> _driveApi() async {
+  static Future<T> _withDriveApi<T>(
+    Future<T> Function(drive.DriveApi) action,
+  ) async {
     final account = _googleSignIn.currentUser;
     if (account == null) {
       throw CloudBackupException('Not signed in to Google');
     }
     final headers = await account.authHeaders;
     final client = _AuthClient(headers);
-    return drive.DriveApi(client);
+    try {
+      return await action(drive.DriveApi(client));
+    } finally {
+      client.close();
+    }
   }
 
   // ---- Upload --------------------------------------------------------------
@@ -148,20 +166,33 @@ class CloudBackupService {
   static Future<String> upload(
     Uint8List aioBytes, {
     String? fileNameOverride,
-  }) async {
-    final api = await _driveApi();
+    String? backupId,
+  }) => _withDriveApi(
+    (api) => uploadToDrive(
+      api,
+      aioBytes,
+      fileNameOverride: fileNameOverride,
+      backupId: backupId,
+    ),
+  );
 
+  @visibleForTesting
+  static Future<String> uploadToDrive(
+    drive.DriveApi api,
+    Uint8List aioBytes, {
+    String? fileNameOverride,
+    String? backupId,
+  }) async {
     // [2] COMPRESS — GZIP the encrypted .aio bytes.
-    final compressed = Uint8List.fromList(
-      GZipCodec().encode(aioBytes),
-    );
+    final compressed = Uint8List.fromList(GZipCodec().encode(aioBytes));
 
     // [3] INTEGRITY — SHA-256 hash of the compressed payload.
     final hash = sha256.convert(compressed).toString();
 
     // Build file name with timestamp.
     final stamp = DateTime.now();
-    final name = fileNameOverride ??
+    final name =
+        fileNameOverride ??
         'AllInOne-${stamp.year}'
             '${_pad2(stamp.month)}'
             '${_pad2(stamp.day)}'
@@ -173,7 +204,7 @@ class CloudBackupService {
       ..name = name
       ..parents = [_folderName]
       ..mimeType = _mimeType
-      ..appProperties = {_hashProperty: hash};
+      ..appProperties = {_hashProperty: hash, 'backupId': ?backupId};
 
     final media = drive.Media(
       Stream.value(compressed),
@@ -181,39 +212,46 @@ class CloudBackupService {
       contentType: _mimeType,
     );
 
-    final created = await api.files.create(
-      metadata,
-      uploadMedia: media,
-    );
+    final created = await api.files.create(metadata, uploadMedia: media);
 
-    return created.id ??
+    final id =
+        created.id ??
         (throw CloudBackupException('Upload failed: no file ID returned'));
+    if (backupId != null) {
+      try {
+        await pruneBackups(api, backupId: backupId);
+      } catch (_) {
+        // A cleanup/network failure must not invalidate an uploaded backup.
+      }
+    }
+    return id;
   }
 
   // ---- List ----------------------------------------------------------------
 
   /// Lists all backup files in Drive's appDataFolder, newest first.
-  static Future<List<CloudBackupEntry>> listBackups() async {
-    final api = await _driveApi();
+  static Future<List<CloudBackupEntry>> listBackups() =>
+      _withDriveApi((api) async {
+        final result = await api.files.list(
+          spaces: _folderName,
+          $fields: 'files(id,name,createdTime,size)',
+          orderBy: 'createdTime desc',
+          pageSize: 20,
+        );
 
-    final result = await api.files.list(
-      spaces: _folderName,
-      $fields: 'files(id,name,createdTime,size)',
-      orderBy: 'createdTime desc',
-      pageSize: 20,
-    );
-
-    final files = result.files ?? [];
-    return files
-        .map((f) => CloudBackupEntry(
-              fileId: f.id ?? '',
-              name: f.name ?? 'Unknown',
-              createdAt: f.createdTime ?? DateTime.now(),
-              sizeBytes: int.tryParse(f.size ?? '0') ?? 0,
-            ))
-        .where((e) => e.fileId.isNotEmpty)
-        .toList();
-  }
+        final files = result.files ?? [];
+        return files
+            .map(
+              (f) => CloudBackupEntry(
+                fileId: f.id ?? '',
+                name: f.name ?? 'Unknown',
+                createdAt: f.createdTime ?? DateTime.now(),
+                sizeBytes: int.tryParse(f.size ?? '0') ?? 0,
+              ),
+            )
+            .where((e) => e.fileId.isNotEmpty)
+            .toList();
+      });
 
   // ---- Download ------------------------------------------------------------
 
@@ -227,21 +265,21 @@ class CloudBackupService {
   ///
   /// The caller then passes the bytes to [BackupService.restore] for
   /// AES-256-GCM decryption and DB merge.
-  static Future<Uint8List> download(String fileId) async {
-    final api = await _driveApi();
-
+  static Future<Uint8List> download(String fileId) => _withDriveApi((
+    api,
+  ) async {
     // Fetch metadata (for the stored hash).
-    final meta = await api.files.get(
-      fileId,
-      $fields: 'appProperties',
-    ) as drive.File;
+    final meta =
+        await api.files.get(fileId, $fields: 'appProperties') as drive.File;
     final expectedHash = meta.appProperties?[_hashProperty];
 
     // [1] DOWNLOAD — GET raw bytes.
-    final response = await api.files.get(
-      fileId,
-      downloadOptions: drive.DownloadOptions.fullMedia,
-    ) as drive.Media;
+    final response =
+        await api.files.get(
+              fileId,
+              downloadOptions: drive.DownloadOptions.fullMedia,
+            )
+            as drive.Media;
 
     final chunks = <int>[];
     await for (final chunk in response.stream) {
@@ -265,25 +303,47 @@ class CloudBackupService {
       return Uint8List.fromList(decompressed);
     } catch (_) {
       throw CloudBackupException(
-          'Failed to decompress backup — file may be corrupt.');
+        'Failed to decompress backup — file may be corrupt.',
+      );
     }
-  }
+  });
 
   // ---- Cleanup -------------------------------------------------------------
 
   /// Deletes old backups in Drive, keeping only the [keepCount] most recent.
-  static Future<void> deleteOldBackups(
-      {int keepCount = maxBackupsToKeep}) async {
-    final api = await _driveApi();
+  static Future<void> deleteOldBackups({
+    int keepCount = maxBackupsToKeep,
+    String? backupId,
+  }) => _withDriveApi(
+    (api) => pruneBackups(api, keepCount: keepCount, backupId: backupId),
+  );
 
-    final result = await api.files.list(
-      spaces: _folderName,
-      $fields: 'files(id,createdTime)',
-      orderBy: 'createdTime desc',
-      pageSize: 50,
-    );
-
-    final files = result.files ?? [];
+  @visibleForTesting
+  static Future<void> pruneBackups(
+    drive.DriveApi api, {
+    int keepCount = maxBackupsToKeep,
+    String? backupId,
+  }) async {
+    if (keepCount < 0) throw ArgumentError.value(keepCount, 'keepCount');
+    final files = <drive.File>[];
+    String? pageToken;
+    do {
+      final escapedId = backupId
+          ?.replaceAll('\\', '\\\\')
+          .replaceAll("'", "\\'");
+      final result = await api.files.list(
+        spaces: _folderName,
+        q: escapedId == null
+            ? null
+            : "appProperties has { key='backupId' and value='$escapedId' }",
+        $fields: 'nextPageToken,files(id,createdTime)',
+        orderBy: 'createdTime desc',
+        pageSize: 100,
+        pageToken: pageToken,
+      );
+      files.addAll(result.files ?? []);
+      pageToken = result.nextPageToken;
+    } while (pageToken != null && pageToken.isNotEmpty);
     if (files.length <= keepCount) return;
 
     final toDelete = files.skip(keepCount);

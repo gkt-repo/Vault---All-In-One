@@ -16,10 +16,26 @@ class SettingsProvider extends ChangeNotifier {
   static const _kAttendanceReminder = 'settings.attendanceReminder';
   static const _kCloudBackupSchedule = 'backup.cloudSchedule';
   static const _kLastCloudBackupMs = 'backup.lastCloudBackupMs';
-  static const MethodChannel _screenChannel =
-      MethodChannel('com.gulshan.allinone/screen_security');
+  static const MethodChannel _screenChannel = MethodChannel(
+    'com.gulshan.allinone/screen_security',
+  );
 
   final SharedPreferences _prefs;
+  String? _backupScope;
+
+  /// An opaque ID stored inside the open vault. The legacy global timestamp
+  /// cannot identify which vault was exported, so it is not migrated.
+  void activateBackupScope(String? scope) {
+    _backupScope = scope;
+    notifyListeners();
+  }
+
+  String? get backupScope => _backupScope;
+
+  Future<void> reload() async {
+    await _prefs.reload();
+    notifyListeners();
+  }
 
   SettingsProvider(this._prefs);
 
@@ -54,7 +70,8 @@ class SettingsProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool get screenshotProtection => _prefs.getBool(_kScreenshotProtection) ?? true;
+  bool get screenshotProtection =>
+      _prefs.getBool(_kScreenshotProtection) ?? true;
   set screenshotProtection(bool value) {
     _prefs.setBool(_kScreenshotProtection, value);
     unawaited(_applyScreenshotProtection(value));
@@ -67,18 +84,16 @@ class SettingsProvider extends ChangeNotifier {
 
   Future<void> _applyScreenshotProtection(bool enabled) async {
     try {
-      await _screenChannel.invokeMethod<void>(
-        'setScreenshotProtection',
-        {'enabled': enabled},
-      );
+      await _screenChannel.invokeMethod<void>('setScreenshotProtection', {
+        'enabled': enabled,
+      });
     } catch (_) {
       // Ignore native-channel failures during startup before the engine is ready.
     }
   }
 
   /// Whether the daily 5 PM attendance reminder is enabled.
-  bool get attendanceReminder =>
-      _prefs.getBool(_kAttendanceReminder) ?? true;
+  bool get attendanceReminder => _prefs.getBool(_kAttendanceReminder) ?? true;
 
   set attendanceReminder(bool value) {
     _prefs.setBool(_kAttendanceReminder, value);
@@ -98,24 +113,31 @@ class SettingsProvider extends ChangeNotifier {
 
   /// Timestamp of the last successful cloud backup, or null if never backed up.
   DateTime? get lastCloudBackupTime {
-    final ms = _prefs.getInt(_kLastCloudBackupMs);
+    return lastCloudBackupTimeFor(_backupScope);
+  }
+
+  DateTime? lastCloudBackupTimeFor(String? scope) {
+    if (scope == null) return null;
+    final ms = _prefs.getInt('$_kLastCloudBackupMs.$scope');
     return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
   }
 
-  set lastCloudBackupTime(DateTime? value) {
-    if (value == null) {
-      _prefs.remove(_kLastCloudBackupMs);
-    } else {
-      _prefs.setInt(_kLastCloudBackupMs, value.millisecondsSinceEpoch);
-    }
+  Future<void> recordCloudBackup(String scope, DateTime value) async {
+    await _prefs.setInt(
+      '$_kLastCloudBackupMs.$scope',
+      value.millisecondsSinceEpoch,
+    );
     notifyListeners();
   }
 
   /// Returns true if a scheduled cloud backup is due.
-  bool get isCloudBackupDue {
+  bool get isCloudBackupDue => isCloudBackupDueFor(_backupScope);
+
+  bool isCloudBackupDueFor(String? scope) {
+    if (scope == null) return false;
     final schedule = cloudBackupSchedule;
     if (schedule == 'none') return false;
-    final last = lastCloudBackupTime;
+    final last = lastCloudBackupTimeFor(scope);
     if (last == null) return true; // Never backed up — always due.
     final now = DateTime.now();
     final diff = now.difference(last);

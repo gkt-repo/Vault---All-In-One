@@ -36,6 +36,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     super.initState();
     // Schedule (or cancel) the 5 PM reminder based on the saved preference.
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final settings = context.read<SettingsProvider>();
       if (settings.attendanceReminder) {
         NotificationService.instance.scheduleAttendanceReminder();
@@ -139,22 +140,35 @@ class _AttendanceView extends StatelessWidget {
     final newVal = !current;
     settings.attendanceReminder = newVal;
     if (newVal) {
-      await NotificationService.instance.requestPermissions();
+      final granted = await NotificationService.instance.requestPermissions();
+      if (!settings.attendanceReminder) return;
       await NotificationService.instance.scheduleAttendanceReminder();
+      if (!settings.attendanceReminder) {
+        await NotificationService.instance.cancelAttendanceReminder();
+        return;
+      }
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              granted
+                  ? '🔔 5 PM attendance reminder enabled'
+                  : '⚠️ Enable notification permissions in Settings',
+            ),
+            duration: const Duration(seconds: 4),
+          ),
+        );
+      }
     } else {
       await NotificationService.instance.cancelAttendanceReminder();
-    }
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            newVal
-                ? '🔔 5 PM attendance reminder enabled'
-                : '🔕 5 PM attendance reminder disabled',
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('🔕 5 PM attendance reminder disabled'),
+            duration: Duration(seconds: 2),
           ),
-          duration: const Duration(seconds: 2),
-        ),
-      );
+        );
+      }
     }
   }
 
