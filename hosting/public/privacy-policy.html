@@ -4,12 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Privacy Policy — CampusVault</title>
-  <meta name="description" content="Privacy Policy for CampusVault app by Arrow Master Studios." />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <meta name="description" content="Privacy Policy for the CampusVault mobile app by Gulshan Kumar." />
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-
     :root {
       --bg: #0f1117;
       --surface: #1a1d27;
@@ -19,33 +16,19 @@
       --primary-glow: rgba(108,143,255,0.18);
       --text: #e8eaf6;
       --text-muted: #8b91b0;
-      --accent: #a78bfa;
-      --green: #34d399;
     }
-
     body {
-      font-family: 'Inter', sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
       line-height: 1.7;
       min-height: 100vh;
     }
-
-    /* ── Hero ── */
     .hero {
       background: linear-gradient(135deg, #1a1d27 0%, #0f1117 60%);
       border-bottom: 1px solid var(--border);
-      padding: 64px 24px 48px;
+      padding: 56px 24px 40px;
       text-align: center;
-      position: relative;
-      overflow: hidden;
-    }
-    .hero::before {
-      content: '';
-      position: absolute;
-      inset: 0;
-      background: radial-gradient(ellipse 70% 60% at 50% 0%, rgba(108,143,255,0.12) 0%, transparent 70%);
-      pointer-events: none;
     }
     .hero-badge {
       display: inline-flex;
@@ -58,178 +41,55 @@
       font-size: 13px;
       color: var(--primary);
       font-weight: 500;
-      margin-bottom: 20px;
+      margin-bottom: 18px;
     }
-    .hero h1 {
-      font-size: clamp(28px, 5vw, 42px);
-      font-weight: 700;
-      letter-spacing: -0.5px;
-      background: linear-gradient(135deg, #fff 0%, var(--primary) 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      background-clip: text;
-      margin-bottom: 12px;
-    }
-    .hero p {
-      color: var(--text-muted);
-      font-size: 15px;
-      max-width: 480px;
-      margin: 0 auto;
-    }
+    .hero h1 { font-size: clamp(28px, 5vw, 40px); font-weight: 700; margin-bottom: 10px; }
+    .hero p { color: var(--text-muted); font-size: 15px; }
     .hero-meta {
       display: flex;
       justify-content: center;
       gap: 24px;
-      margin-top: 28px;
+      margin-top: 20px;
       flex-wrap: wrap;
-    }
-    .hero-meta span {
       font-size: 13px;
       color: var(--text-muted);
-      display: flex;
-      align-items: center;
-      gap: 6px;
     }
-    .hero-meta span::before { content: '•'; color: var(--primary); }
-
-    /* ── Layout ── */
-    .container {
-      max-width: 760px;
-      margin: 0 auto;
-      padding: 48px 24px 80px;
-    }
-
-    /* ── Quick Summary ── */
-    .summary-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-      gap: 12px;
-      margin-bottom: 48px;
-    }
-    .summary-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 18px;
-      display: flex;
-      align-items: flex-start;
-      gap: 12px;
-    }
-    .summary-card .icon {
-      font-size: 22px;
-      flex-shrink: 0;
-    }
-    .summary-card h4 {
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--text);
-      margin-bottom: 4px;
-    }
-    .summary-card p {
-      font-size: 12px;
-      color: var(--text-muted);
-      line-height: 1.5;
-    }
-
-    /* ── Sections ── */
-    .section {
-      margin-bottom: 40px;
-    }
-    .section-header {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      margin-bottom: 16px;
-    }
-    .section-number {
-      width: 32px;
-      height: 32px;
-      border-radius: 8px;
-      background: var(--primary-glow);
-      border: 1px solid rgba(108,143,255,0.3);
-      color: var(--primary);
-      font-size: 13px;
-      font-weight: 700;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-    }
-    .section h2 {
-      font-size: 18px;
-      font-weight: 600;
-      color: var(--text);
-    }
+    .container { max-width: 760px; margin: 0 auto; padding: 40px 24px 72px; }
+    .section { margin-bottom: 28px; }
+    .section h2 { font-size: 18px; font-weight: 600; margin-bottom: 12px; color: var(--text); }
     .section-body {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 14px;
-      padding: 24px;
-    }
-    .section-body p {
+      padding: 20px 24px;
       color: var(--text-muted);
       font-size: 14.5px;
-      margin-bottom: 12px;
     }
-    .section-body p:last-child { margin-bottom: 0; }
-    .section-body ul {
-      list-style: none;
-      padding: 0;
-    }
-    .section-body ul li {
-      color: var(--text-muted);
-      font-size: 14.5px;
-      padding: 6px 0 6px 20px;
-      position: relative;
-    }
-    .section-body ul li::before {
-      content: '→';
-      position: absolute;
-      left: 0;
-      color: var(--primary);
-      font-size: 12px;
-    }
-    .section-body strong { color: var(--text); font-weight: 600; }
-
-    /* ── Highlight box ── */
-    .highlight {
-      background: linear-gradient(135deg, rgba(52,211,153,0.08) 0%, rgba(108,143,255,0.05) 100%);
-      border: 1px solid rgba(52,211,153,0.2);
-      border-radius: 12px;
-      padding: 16px 20px;
-      margin: 16px 0;
-      display: flex;
-      gap: 12px;
-      align-items: flex-start;
-    }
-    .highlight .hi-icon { font-size: 18px; flex-shrink: 0; margin-top: 1px; }
-    .highlight p { color: var(--text) !important; font-size: 14px !important; margin: 0 !important; }
-
-    /* ── Contact card ── */
+    .section-body p + p { margin-top: 10px; }
+    .section-body ul { list-style: none; padding: 0; margin-top: 8px; }
+    .section-body li { padding: 5px 0 5px 18px; position: relative; }
+    .section-body li::before { content: '→'; position: absolute; left: 0; color: var(--primary); }
+    .section-body strong { color: var(--text); }
+    a { color: var(--primary); }
     .contact-card {
       background: linear-gradient(135deg, var(--surface2) 0%, var(--surface) 100%);
       border: 1px solid rgba(108,143,255,0.2);
       border-radius: 16px;
-      padding: 28px;
+      padding: 24px;
       text-align: center;
-      margin-top: 48px;
+      margin-top: 36px;
     }
-    .contact-card h3 { font-size: 17px; margin-bottom: 8px; }
-    .contact-card p { color: var(--text-muted); font-size: 14px; margin-bottom: 16px; }
-    .contact-card a {
+    .contact-card a.btn {
       display: inline-block;
+      margin-top: 14px;
       background: var(--primary);
       color: #fff;
       text-decoration: none;
-      padding: 10px 24px;
+      padding: 10px 22px;
       border-radius: 8px;
       font-size: 14px;
-      font-weight: 500;
-      transition: opacity .2s;
+      font-weight: 600;
     }
-    .contact-card a:hover { opacity: .85; }
-
-    /* ── Footer ── */
     footer {
       text-align: center;
       padding: 24px;
@@ -237,182 +97,82 @@
       font-size: 13px;
       border-top: 1px solid var(--border);
     }
-    footer span { color: var(--primary); }
   </style>
 </head>
 <body>
-
-  <!-- Hero -->
   <header class="hero">
-    <div class="hero-badge">🔒 Privacy First</div>
+    <div class="hero-badge">Privacy First</div>
     <h1>Privacy Policy</h1>
-    <p>CampusVault by Arrow Master Studios</p>
+    <p>CampusVault &middot; Gulshan Kumar</p>
     <div class="hero-meta">
-      <span>Effective: June 2026</span>
-      <span>Last updated: August 2026</span>
-      <span>Version 2.2</span>
+      <span>Last updated: December 2026</span>
+      <span>App Version 3.0.0</span>
     </div>
   </header>
 
   <main class="container">
-
-    <!-- Quick Summary -->
-    <div class="summary-grid">
-      <div class="summary-card">
-        <div class="icon">📵</div>
-        <div>
-          <h4>No data collection</h4>
-          <p>We never collect or transmit your personal data to our servers.</p>
-        </div>
-      </div>
-      <div class="summary-card">
-        <div class="icon">🔐</div>
-        <div>
-          <h4>AES-256 encrypted</h4>
-          <p>All vault data is encrypted on-device with your passphrase.</p>
-        </div>
-      </div>
-      <div class="summary-card">
-        <div class="icon">☁️</div>
-        <div>
-          <h4>Your Drive, your data</h4>
-          <p>Cloud backups go to your own Google Drive — we never see them.</p>
-        </div>
-      </div>
-      <div class="summary-card">
-        <div class="icon">🚫</div>
-        <div>
-          <h4>No third-party ads</h4>
-          <p>No ads, no trackers, no analytics SDKs.</p>
-        </div>
-      </div>
-    </div>
-
-    <!-- Section 1 -->
     <div class="section">
-      <div class="section-header">
-        <div class="section-number">1</div>
-        <h2>Information We Do NOT Collect</h2>
-      </div>
+      <h2>1. Data Stored Locally on Your Device</h2>
       <div class="section-body">
-        <p>CampusVault is an <strong>offline-first</strong> application. We do not operate any backend servers and do not collect, store, or transmit any personal information to Arrow Master Studios or any third party.</p>
+        <p>Personal data you create in CampusVault &mdash; notes, passwords, expenses, wallets, attendance records, study plans, task reminders, borrow/lend and renter records, QR history, and Private Vault files &mdash; is stored <strong>exclusively on your device</strong> in an encrypted SQLCipher database and AES-256-GCM encrypted media store.</p>
         <ul>
-          <li>No account registration required</li>
-          <li>No names, emails, or contact details collected</li>
-          <li>No analytics or crash reporting SDKs</li>
-          <li>No advertising identifiers</li>
-          <li>No location data</li>
+          <li>Encryption keys use <strong>Argon2id</strong> and <strong>HKDF-SHA256</strong> bound to your passphrase and device keystore.</li>
+          <li>No advertising SDKs, analytics SDKs, or user-tracking components are included.</li>
         </ul>
       </div>
     </div>
 
-    <!-- Section 2 -->
     <div class="section">
-      <div class="section-header">
-        <div class="section-number">2</div>
-        <h2>Data Stored On Your Device</h2>
-      </div>
+      <h2>2. Optional Google Drive Cloud Backup</h2>
       <div class="section-body">
-        <p>All app data — notes, passwords, expenses, attendance records, and other tool data — is stored <strong>exclusively on your device</strong> in an encrypted SQLite database.</p>
-        <div class="highlight">
-          <div class="hi-icon">🔑</div>
-          <p>Encryption uses <strong>AES-256-GCM</strong> with a key derived from your passphrase via <strong>Argon2id</strong>. Without your passphrase, the data is mathematically unreadable — even to us.</p>
-        </div>
-        <p>Sensitive credentials (biometric key pepper) are stored in the platform Keystore / Keychain. No plaintext secrets are ever written to disk.</p>
-      </div>
-    </div>
-
-    <!-- Section 3 -->
-    <div class="section">
-      <div class="section-header">
-        <div class="section-number">3</div>
-        <h2>Google Drive Cloud Backup</h2>
-      </div>
-      <div class="section-body">
-        <p>The optional cloud backup feature allows you to save an encrypted backup of your vault to <strong>your own Google Drive account</strong>.</p>
+        <p>When you opt in to Google Drive cloud backup:</p>
         <ul>
-          <li>Backups are stored in Google Drive's <strong>appDataFolder</strong> — a hidden, app-scoped folder invisible to other apps and not visible in your regular Drive UI</li>
-          <li>Every backup file is <strong>AES-256-GCM encrypted</strong> with your chosen passphrase before leaving the device</li>
-          <li>Files are <strong>GZIP compressed</strong> and verified with a <strong>SHA-256 integrity hash</strong> before upload</li>
-          <li>Arrow Master Studios has <strong>no access</strong> to your Drive or your backup files at any time</li>
-          <li>Google Sign-In is used only to obtain an OAuth token for Drive access — we do not store your Google credentials</li>
-        </ul>
-        <div class="highlight">
-          <div class="hi-icon">✅</div>
-          <p>The Drive scope used is <strong>drive.appdata</strong> only. The app cannot read, write, or delete any other files in your Google Drive.</p>
-        </div>
-        <p>Your use of Google Sign-In and Google Drive is subject to <a href="https://policies.google.com/privacy" style="color:var(--primary)">Google's Privacy Policy</a>.</p>
-      </div>
-    </div>
-
-    <!-- Section 4 -->
-    <div class="section">
-      <div class="section-header">
-        <div class="section-number">4</div>
-        <h2>Camera & Permissions</h2>
-      </div>
-      <div class="section-body">
-        <p>The app requests the following permissions, used strictly as described:</p>
-        <ul>
-          <li><strong>Camera</strong> — QR code scanning only. No photos are taken or stored without explicit user action.</li>
-          <li><strong>Biometric / Fingerprint</strong> — Used to unlock the vault. Biometric data never leaves the device's secure enclave.</li>
-          <li><strong>Notifications</strong> — Bill reminders, event countdowns, and attendance alerts. All local — no push servers.</li>
-          <li><strong>Internet</strong> — Used exclusively for Google Drive cloud backup when explicitly triggered by the user.</li>
+          <li>Backups are encrypted on-device with <strong>AES-256-GCM</strong> under your passphrase, GZIP-compressed, and integrity-checked with <strong>SHA-256</strong> before upload.</li>
+          <li>Backups are stored only in Google Drive&rsquo;s hidden <strong>appDataFolder</strong> (<code>drive.appdata</code> scope).</li>
+          <li>The developer has no access to your Drive files, Google credentials, or backup passphrase.</li>
+          <li>Subject to <a href="https://policies.google.com/privacy">Google&rsquo;s Privacy Policy</a>.</li>
         </ul>
       </div>
     </div>
 
-    <!-- Section 5 -->
     <div class="section">
-      <div class="section-header">
-        <div class="section-number">5</div>
-        <h2>Children's Privacy</h2>
-      </div>
+      <h2>3. College Info &amp; NIT Hamirpur Results</h2>
       <div class="section-body">
-        <p>CampusVault does not knowingly collect any information from children under 13. The app contains no features directed at children and does not solicit personal information from any users.</p>
+        <p>When you use College Info result lookup, the App fetches results from the official NIT Hamirpur portal and caches parsed academic data (Name, Roll Number, Branch/Programme, SGPA, CGPA, and subject grades) on the configured NITH result backend solely to provide fast cached lookup and batch/branch rankings.</p>
       </div>
     </div>
 
-    <!-- Section 6 -->
     <div class="section">
-      <div class="section-header">
-        <div class="section-number">6</div>
-        <h2>Data Deletion</h2>
-      </div>
+      <h2>4. Permissions</h2>
       <div class="section-body">
-        <p>Since all data resides on your device, you have full control:</p>
         <ul>
-          <li>Delete individual items from within the app at any time</li>
-          <li>Use <strong>Settings → Security → Delete this space</strong> to permanently wipe an entire encrypted vault</li>
-          <li>Uninstalling the app removes all local data</li>
-          <li>Cloud backups can be deleted from your Google Drive's app data folder at any time</li>
+          <li><strong>Camera</strong> &mdash; QR code scanning and on-device timetable OCR (images stay on device).</li>
+          <li><strong>Biometrics</strong> &mdash; Vault unlock via Android BiometricPrompt hardware security.</li>
+          <li><strong>Notifications &amp; Exact Alarms</strong> &mdash; Local attendance, task, rent, and borrow/lend reminders.</li>
+          <li><strong>Internet</strong> &mdash; Google Drive backup, official college pages/syllabi, and NITH result lookup/caching.</li>
         </ul>
       </div>
     </div>
 
-    <!-- Section 7 -->
     <div class="section">
-      <div class="section-header">
-        <div class="section-number">7</div>
-        <h2>Changes to This Policy</h2>
-      </div>
+      <h2>5. Data Deletion &amp; Retention</h2>
       <div class="section-body">
-        <p>We may update this Privacy Policy from time to time. Any changes will be posted on this page with an updated effective date. Continued use of the app after changes constitutes acceptance of the updated policy.</p>
+        <ul>
+          <li>Delete individual entries or delete an entire encrypted space via <strong>Settings &rarr; Security &rarr; Delete this space permanently</strong>.</li>
+          <li>Uninstalling the App permanently removes all locally stored data.</li>
+          <li>Cloud backups can be removed in <strong>Settings &rarr; Data &rarr; Delete cloud backup</strong>.</li>
+          <li>Contact the developer below to request removal of cached academic result records.</li>
+        </ul>
       </div>
     </div>
 
-    <!-- Contact -->
     <div class="contact-card">
-      <h3>Questions or Concerns?</h3>
-      <p>If you have any questions about this Privacy Policy or the app's data practices, please reach out.</p>
-      <a href="mailto:gulshanguru13k18@gmail.com">Contact Developer</a>
+      <h3>Questions or Data Deletion Requests?</h3>
+      <p style="color:var(--text-muted); font-size:14px; margin-top:6px;">Contact Gulshan Kumar regarding CampusVault privacy practices.</p>
+      <a class="btn" href="mailto:gulshanguru13k18@gmail.com">gulshanguru13k18@gmail.com</a>
     </div>
-
   </main>
 
-  <footer>
-    &copy; 2026 <span>Arrow Master Studios</span> · CampusVault · All rights reserved
-  </footer>
-
+  <footer>&copy; 2026 CampusVault &middot; Gulshan Kumar</footer>
 </body>
 </html>

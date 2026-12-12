@@ -48,7 +48,6 @@
     margin: 40px 0 12px;
     letter-spacing: -0.01em;
   }
-  h3 { font-size: 1.05rem; margin: 24px 0 8px; }
   p, li { color: var(--fg); }
   .muted { color: var(--muted); font-size: 0.95rem; }
   a { color: var(--accent); text-decoration: none; }
@@ -58,7 +57,7 @@
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 18px 22px;
-    margin: 8px 0 8px;
+    margin: 8px 0;
   }
   .tldr strong { color: var(--accent); }
   ul { padding-left: 22px; }
@@ -97,14 +96,16 @@
 <div class="wrap">
   <header>
     <h1>Privacy Policy</h1>
-    <p class="muted">CampusVault &middot; Last updated: 10 July 2026</p>
+    <p class="muted">CampusVault &middot; Last updated: December 2026</p>
   </header>
 
   <div class="tldr">
-    <strong>In short:</strong> CampusVault works entirely on your device. It has
-    <strong>no servers and no internet features</strong>. We do not collect, transmit,
-    sell, or share any of your personal information. Everything you enter stays on your
-    phone, and your Private Vault is encrypted.
+    <strong>In short:</strong> Your personal vault data (notes, passwords, expenses, attendance,
+    tasks, rent/loan records, and encrypted vault files) is stored <strong>encrypted on your
+    device</strong>. Network connections are used only when you deliberately use
+    <strong>Google Drive Cloud Backup</strong> (stored encrypted in your own Drive) or
+    <strong>College Info / NIT Hamirpur Result Lookup</strong>. We run no ads, no analytics,
+    and no tracking SDKs.
   </div>
 
   <p>This Privacy Policy explains how the <strong>CampusVault</strong> mobile application
@@ -112,98 +113,99 @@
   Google Play by the developer identified in the Contact section below. By using the App,
   you agree to the practices described here.</p>
 
-  <h2>1. Information We Collect</h2>
-  <p><strong>We do not collect any personal information.</strong> The App has no user
-  accounts, no analytics, no advertising, and no tracking. The developer has no access to
-  any data you create or store in the App.</p>
-  <p>All content you create &mdash; notes, expenses, passwords, vault files, photos,
-  reminders, and every other entry &mdash; is stored <strong>locally on your device
-  only</strong>. It is never uploaded to us or to any third party.</p>
-
-  <h2>2. How Your Data Is Stored</h2>
+  <h2>1. Data Stored Locally on Your Device</h2>
+  <p>All content you create in personal utilities &mdash; notes, expenses, wallets, attendance
+  records, study plans, task reminders, borrow/lend and renter records, QR history, and Private
+  Vault files &mdash; is stored <strong>locally on your device</strong> inside a SQLCipher
+  encrypted database and AES-256-GCM encrypted media store.</p>
   <ul>
-    <li>Regular app data is stored in a private, app-specific database on your device that
-      other apps cannot read.</li>
-    <li>The <strong>Private Vault</strong> and its media are protected with strong
-      encryption. Access is gated by a PIN (and optionally your device biometrics), and the
-      encryption keys are held in your device&rsquo;s secure hardware keystore.</li>
-    <li>Because the App has no internet access, your data does not leave your device unless
-      <em>you</em> deliberately export or share it (see Backups &amp; Sharing below).</li>
+    <li>Keys are derived with <strong>Argon2id</strong> and <strong>HKDF-SHA256</strong>, bound
+      to your passphrase and hardware-backed Android Keystore credentials.</li>
+    <li>Personal utility data is never uploaded to developer servers.</li>
+  </ul>
+
+  <h2>2. Optional Network Features</h2>
+  <h3>A. Google Drive Cloud Backup</h3>
+  <p>If you choose to sign in with Google and run manual or scheduled cloud backups:</p>
+  <ul>
+    <li>Backups are encrypted on-device with <strong>AES-256-GCM</strong> using your backup
+      passphrase, GZIP-compressed, and verified with a <strong>SHA-256</strong> hash before upload.</li>
+    <li>Files are stored exclusively in Google Drive&rsquo;s hidden, app-scoped
+      <code>appDataFolder</code> (<code>drive.appdata</code> scope). The App cannot read, modify,
+      or delete any other files in your Google Drive.</li>
+    <li>The developer never receives your Google credentials, backup passphrase, or decrypted
+      backup contents.</li>
+  </ul>
+
+  <h3>B. College Info &amp; Exam Results</h3>
+  <p>When you use the <strong>College Info</strong> tool to check NIT Hamirpur exam results or
+  open official college resources:</p>
+  <ul>
+    <li>The App connects to official NIT Hamirpur webpages and, during result lookup, queries and
+      caches parsed academic result data (Student Name, Roll Number, Branch/Programme, SGPA, CGPA,
+      and subject grades) on the configured NITH result API server.</li>
+    <li>Cached academic results are used solely to speed up subsequent lookups and compute batch
+      and branch rankings.</li>
+    <li>We do not sell, rent, or share this information with advertisers or third parties.</li>
   </ul>
 
   <h2>3. Device Permissions</h2>
-  <p>The App requests certain permissions only to enable specific features. Each is used
-  solely on your device for the stated purpose:</p>
+  <p>The App requests permissions only for specific features you use:</p>
   <div class="table-scroll">
   <table>
     <thead>
       <tr><th>Permission</th><th>Why it is used</th></tr>
     </thead>
     <tbody>
-      <tr><td>Camera</td><td>To scan QR codes and barcodes. Images from the camera are
-        processed on-device and are not stored or transmitted unless you choose to save
-        them.</td></tr>
-      <tr><td>Notifications</td><td>To show reminders you create (bills, events, expiry
-        dates). Notifications are generated locally on your device.</td></tr>
-      <tr><td>Exact alarms</td><td>To deliver time-sensitive reminders at the exact time you
-        set.</td></tr>
-      <tr><td>Biometrics / fingerprint</td><td>To unlock the Private Vault. Biometric data
-        never leaves your device and is handled entirely by Android&rsquo;s secure
-        system.</td></tr>
-      <tr><td>Photos &amp; files (picker)</td><td>Used only when you choose specific files or
-        images to add to the App. The App accesses only the items you select.</td></tr>
-      <tr><td>Run at startup</td><td>To restore your scheduled reminders after the device
+      <tr><td>Camera</td><td>To scan QR codes and capture timetable photos for on-device OCR.
+        Images are processed locally and are not uploaded.</td></tr>
+      <tr><td>Notifications &amp; Exact alarms</td><td>To deliver local reminders you configure
+        (daily attendance alert, task reminders, rent due dates, and borrow/lend reminders).</td></tr>
+      <tr><td>Biometrics / fingerprint</td><td>To unlock your encrypted vault spaces via Android
+        BiometricPrompt. Biometric templates never leave Android&rsquo;s secure hardware.</td></tr>
+      <tr><td>Photos &amp; files (picker)</td><td>To import files or PDFs you explicitly select
+        into Private Vault, Notes, QR Tools, or PDF Tools.</td></tr>
+      <tr><td>Run at startup</td><td>To restore scheduled local reminders after your device
         restarts.</td></tr>
+      <tr><td>Internet</td><td>Used only for optional Google Drive backups, official college web
+        pages/PDFs, and NIT Hamirpur result caching/rankings.</td></tr>
     </tbody>
   </table>
   </div>
 
-  <h2>4. Backups &amp; Sharing</h2>
-  <p>The App lets you create encrypted backup files and export or share content (for
-  example, sharing a PDF or a backup <code>.aio</code> file). When you use these features,
-  <strong>you</strong> choose where the data goes &mdash; another app, cloud storage, or a
-  recipient of your choice. Once data leaves the App through your action, its handling is
-  governed by the destination service&rsquo;s privacy policy, not this one. Keep your backup
-  passphrases private; if you lose them, encrypted backups cannot be recovered.</p>
+  <h2>4. Analytics, Ads &amp; Third Parties</h2>
+  <p>The App contains <strong>no advertising SDKs</strong> and <strong>no analytics or tracking
+  SDKs</strong>. Your use of Google Sign-In and Google Drive is also subject to
+  <a href="https://policies.google.com/privacy">Google&rsquo;s Privacy Policy</a>.</p>
 
-  <h2>5. Data Sharing With Third Parties</h2>
-  <p>We do <strong>not</strong> share, sell, rent, or disclose your information to any third
-  party. The App contains no advertising SDKs, no analytics SDKs, and no social or
-  tracking components.</p>
+  <h2>5. Children&rsquo;s Privacy</h2>
+  <p>The App is not directed to children under 13 and does not knowingly collect personal
+  information from children.</p>
 
-  <h2>6. Children&rsquo;s Privacy</h2>
-  <p>The App does not knowingly collect personal information from anyone, including children.
-  Because no data is collected or transmitted, the App does not target or profile users of
-  any age.</p>
+  <h2>6. Data Retention &amp; Deletion</h2>
+  <ul>
+    <li>Delete individual items or entire encrypted spaces anytime inside the App
+      (<strong>Settings &rarr; Security &rarr; Delete this space permanently</strong>).</li>
+    <li>Uninstalling the App removes all locally stored encrypted data from your device.</li>
+    <li>Cloud backups can be deleted from <strong>Settings &rarr; Data &rarr; Delete cloud
+      backup</strong> or via your Google Account settings.</li>
+    <li>To request deletion of cached exam result records from the NITH result cache server,
+      contact the developer below.</li>
+  </ul>
 
-  <h2>7. Data Retention &amp; Deletion</h2>
-  <p>Your data remains on your device for as long as you keep the App installed. You can
-  delete individual entries within the App at any time. <strong>Uninstalling the App
-  permanently removes all of its locally stored data</strong> from your device. Since we
-  hold none of your data, there is nothing for us to delete on our end.</p>
-
-  <h2>8. Security</h2>
-  <p>We use industry-standard measures to protect sensitive data on your device, including
-  authenticated encryption for the Private Vault and hardware-backed key storage. However,
-  no method of storage is completely secure, and the overall security of your data also
-  depends on keeping your device, screen lock, and vault PIN protected.</p>
-
-  <h2>9. Changes to This Policy</h2>
+  <h2>7. Changes to This Policy</h2>
   <p>We may update this Privacy Policy from time to time. Material changes will be reflected
-  by updating the &ldquo;Last updated&rdquo; date above and, where appropriate, through the
-  App or its Google Play listing. Continued use of the App after changes take effect
-  constitutes acceptance of the updated policy.</p>
+  by updating the &ldquo;Last updated&rdquo; date above.</p>
 
-  <h2>10. Contact Us</h2>
-  <p>If you have any questions about this Privacy Policy or the App, contact:</p>
+  <h2>8. Contact Us</h2>
+  <p>If you have any questions about this Privacy Policy or data deletion requests, contact:</p>
   <ul>
     <li>Developer: <strong>Gulshan Kumar</strong></li>
     <li>Email: <a href="mailto:gulshanguru13k18@gmail.com">gulshanguru13k18@gmail.com</a></li>
   </ul>
 
   <footer>
-    &copy; 2026 CampusVault. This policy applies to the CampusVault Android application
-    distributed via Google Play.
+    &copy; 2026 CampusVault &middot; Gulshan Kumar
   </footer>
 </div>
 </body>
