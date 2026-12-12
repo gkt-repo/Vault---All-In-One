@@ -193,7 +193,7 @@ class CloudBackupService {
     final stamp = DateTime.now();
     final name =
         fileNameOverride ??
-        'AllInOne-${stamp.year}'
+        'CampusVault-${stamp.year}'
             '${_pad2(stamp.month)}'
             '${_pad2(stamp.day)}'
             '-${_pad2(stamp.hour)}'
@@ -232,25 +232,32 @@ class CloudBackupService {
   /// Lists all backup files in Drive's appDataFolder, newest first.
   static Future<List<CloudBackupEntry>> listBackups() =>
       _withDriveApi((api) async {
-        final result = await api.files.list(
-          spaces: _folderName,
-          $fields: 'files(id,name,createdTime,size)',
-          orderBy: 'createdTime desc',
-          pageSize: 20,
-        );
-
-        final files = result.files ?? [];
-        return files
-            .map(
-              (f) => CloudBackupEntry(
-                fileId: f.id ?? '',
+        final entries = <CloudBackupEntry>[];
+        String? pageToken;
+        do {
+          final result = await api.files.list(
+            spaces: _folderName,
+            $fields: 'nextPageToken,files(id,name,createdTime,size)',
+            orderBy: 'createdTime desc',
+            pageSize: 100,
+            pageToken: pageToken,
+          );
+          final files = result.files ?? const <drive.File>[];
+          for (final f in files) {
+            final id = f.id;
+            if (id == null || id.isEmpty) continue;
+            entries.add(
+              CloudBackupEntry(
+                fileId: id,
                 name: f.name ?? 'Unknown',
                 createdAt: f.createdTime ?? DateTime.now(),
                 sizeBytes: int.tryParse(f.size ?? '0') ?? 0,
               ),
-            )
-            .where((e) => e.fileId.isNotEmpty)
-            .toList();
+            );
+          }
+          pageToken = result.nextPageToken;
+        } while (pageToken != null && pageToken.isNotEmpty);
+        return entries;
       });
 
   // ---- Download ------------------------------------------------------------

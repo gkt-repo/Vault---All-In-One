@@ -18,10 +18,15 @@ class OrganizePagesScreen extends StatefulWidget {
 
 class _OrganizePagesScreenState extends State<OrganizePagesScreen> {
   File? _pdf;
+  int _documentVersion = 0;
   List<_Page> _pages = [];
 
   Future<void> _pick() async {
-    final file = await PdfService.instance.pickPdf();
+    final file = await runPdfTask(
+      context,
+      PdfService.instance.pickPdf,
+      message: 'Selecting PDF…',
+    );
     if (file == null || !mounted) return;
     final count = await runPdfTask(
       context,
@@ -33,6 +38,7 @@ class _OrganizePagesScreenState extends State<OrganizePagesScreen> {
     // pages and its bitmaps aren't retained in memory.
     PdfPageThumb.clearCache();
     setState(() {
+      _documentVersion++;
       _pdf = file;
       _pages = [for (var i = 0; i < count; i++) _Page(i)];
     });
@@ -88,51 +94,55 @@ class _OrganizePagesScreenState extends State<OrganizePagesScreen> {
               onPick: _pick,
             )
           : _pages.isEmpty
-              ? const Center(child: Text('No pages left. Pick another PDF.'))
-              : Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'Drag to reorder • ${_pages.length} page(s)',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ),
-                          TextButton.icon(
-                            onPressed: _pick,
-                            icon: const Icon(Icons.folder_open, size: 18),
-                            label: const Text('Change'),
-                          ),
-                        ],
+          ? _PickPrompt(
+              icon: Icons.dashboard_customize_rounded,
+              label: 'No pages left. Pick another PDF.',
+              onPick: _pick,
+            )
+          : Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Drag to reorder • ${_pages.length} page(s)',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
                       ),
-                    ),
-                    Expanded(
-                      child: ReorderableGridView.builder(
-                        padding: const EdgeInsets.all(12),
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
+                      TextButton.icon(
+                        onPressed: _pick,
+                        icon: const Icon(Icons.folder_open, size: 18),
+                        label: const Text('Change'),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ReorderableGridView.builder(
+                    padding: const EdgeInsets.all(12),
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: 3,
                           mainAxisSpacing: 12,
                           crossAxisSpacing: 12,
                           childAspectRatio: 0.72,
                         ),
-                        itemCount: _pages.length,
-                        onReorder: _reorder,
-                        itemBuilder: (context, i) => _tile(i),
-                      ),
-                    ),
-                  ],
+                    itemCount: _pages.length,
+                    onReorder: _reorder,
+                    itemBuilder: (context, i) => _tile(i),
+                  ),
                 ),
+              ],
+            ),
     );
   }
 
   Widget _tile(int i) {
     final page = _pages[i];
     return Column(
-      key: ValueKey(page.original),
+      key: ValueKey('$_documentVersion:${page.original}'),
       mainAxisSize: MainAxisSize.min,
       children: [
         Expanded(
@@ -147,16 +157,16 @@ class _OrganizePagesScreenState extends State<OrganizePagesScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('${i + 1}',
-                style: Theme.of(context).textTheme.labelSmall),
+            Text('${i + 1}', style: Theme.of(context).textTheme.labelSmall),
             IconButton(
               visualDensity: VisualDensity.compact,
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(),
               icon: const Icon(Icons.rotate_right, size: 20),
               tooltip: 'Rotate',
-              onPressed: () =>
-                  setState(() => page.quarterTurns = (page.quarterTurns + 1) % 4),
+              onPressed: () => setState(
+                () => page.quarterTurns = (page.quarterTurns + 1) % 4,
+              ),
             ),
             IconButton(
               visualDensity: VisualDensity.compact,
@@ -183,8 +193,11 @@ class _PickPrompt extends StatelessWidget {
   final IconData icon;
   final String label;
   final VoidCallback onPick;
-  const _PickPrompt(
-      {required this.icon, required this.label, required this.onPick});
+  const _PickPrompt({
+    required this.icon,
+    required this.label,
+    required this.onPick,
+  });
 
   @override
   Widget build(BuildContext context) {

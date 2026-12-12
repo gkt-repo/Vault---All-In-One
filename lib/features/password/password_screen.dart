@@ -75,15 +75,22 @@ class _PasswordScreenState extends State<PasswordScreen> {
     while (buf.length < len) {
       final src = useCons ? cons : vowels;
       var ch = src[_rng.nextInt(src.length)];
-      if (_upper && buf.length % 4 == 0) ch = ch.toUpperCase();
+      if (_upper && (!_lower || buf.length % 4 == 0)) {
+        ch = ch.toUpperCase();
+      }
       buf.write(ch);
       useCons = !useCons;
     }
     var out = buf.toString().substring(0, len);
-    // Sprinkle a digit/symbol so it still passes strength checks.
+    // Sprinkle a digit without clobbering the guaranteed uppercase letter at 0.
     if (_digits && len > 2) {
-      final i = _rng.nextInt(len);
+      final i = 1 + _rng.nextInt(len - 1);
       out = out.replaceRange(i, i + 1, '${_rng.nextInt(10)}');
+    }
+    if (_symbols && len > 3) {
+      const syms = '!@#%&*';
+      final i = 2 + _rng.nextInt(len - 2);
+      out = out.replaceRange(i, i + 1, syms[_rng.nextInt(syms.length)]);
     }
     return out;
   }

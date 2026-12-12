@@ -19,7 +19,10 @@ class ConvertScreen extends StatelessWidget {
         appBar: AppBar(
           title: const Text('Convert'),
           bottom: const TabBar(
-            tabs: [Tab(text: 'Images → PDF'), Tab(text: 'PDF → Images')],
+            tabs: [
+              Tab(text: 'Images → PDF'),
+              Tab(text: 'PDF → Images'),
+            ],
           ),
         ),
         body: const TabBarView(
@@ -40,9 +43,15 @@ class _ImagesToPdfTabState extends State<_ImagesToPdfTab> {
   final List<File> _images = [];
 
   Future<void> _add() async {
-    final picked = await PdfService.instance.pickImages();
-    if (picked.isEmpty) return;
-    setState(() => _images.addAll(picked));
+    final picked = await runPdfTask(
+      context,
+      PdfService.instance.pickImages,
+      message: 'Selecting images…',
+    );
+    if (picked == null || picked.isEmpty || !mounted) return;
+    setState(() {
+      _images.addAll(picked);
+    });
   }
 
   Future<void> _build() async {
@@ -64,29 +73,43 @@ class _ImagesToPdfTabState extends State<_ImagesToPdfTab> {
         Expanded(
           child: _images.isEmpty
               ? Center(
-                  child: Text('Add images to combine into a PDF',
-                      style: Theme.of(context).textTheme.bodyMedium),
+                  child: Text(
+                    'Add images to combine into a PDF',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
                 )
               : ReorderableListView.builder(
                   padding: const EdgeInsets.all(12),
                   itemCount: _images.length,
-                  onReorderItem: (o, n) =>
-                      setState(() => _images.insert(n, _images.removeAt(o))),
+                  onReorderItem: (o, n) => setState(() {
+                    _images.insert(n, _images.removeAt(o));
+                  }),
                   itemBuilder: (context, i) => ListTile(
-                    key: ValueKey(_images[i].path),
+                    key: ObjectKey(_images[i]),
                     leading: ClipRRect(
                       borderRadius: BorderRadius.circular(4),
-                      child: Image.file(_images[i],
-                          width: 44, height: 44, fit: BoxFit.cover),
+                      child: Image.file(
+                        _images[i],
+                        width: 44,
+                        height: 44,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) =>
+                            const Icon(Icons.broken_image_outlined),
+                      ),
                     ),
-                    title: Text(p.basename(_images[i].path),
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    title: Text(
+                      p.basename(_images[i].path),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         IconButton(
                           icon: const Icon(Icons.close),
-                          onPressed: () => setState(() => _images.removeAt(i)),
+                          onPressed: () => setState(() {
+                            _images.removeAt(i);
+                          }),
                         ),
                         const Icon(Icons.drag_handle),
                       ],
@@ -135,7 +158,11 @@ class _PdfToImagesTabState extends State<_PdfToImagesTab> {
   int _pageCount = 0;
 
   Future<void> _pick() async {
-    final file = await PdfService.instance.pickPdf();
+    final file = await runPdfTask(
+      context,
+      PdfService.instance.pickPdf,
+      message: 'Selecting PDF…',
+    );
     if (file == null || !mounted) return;
     final count = await runPdfTask(
       context,
@@ -158,8 +185,11 @@ class _PdfToImagesTabState extends State<_PdfToImagesTab> {
       message: 'Rendering pages…',
     );
     if (outs != null && outs.isNotEmpty && mounted) {
-      await showPdfResult(context,
-          files: outs, title: '${outs.length} image(s) exported');
+      await showPdfResult(
+        context,
+        files: outs,
+        title: '${outs.length} image(s) exported',
+      );
     }
   }
 
@@ -176,7 +206,8 @@ class _PdfToImagesTabState extends State<_PdfToImagesTab> {
             child: ListTile(
               leading: const Icon(Icons.picture_as_pdf_rounded),
               title: Text(
-                  pdf == null ? 'No PDF selected' : p.basename(pdf.path)),
+                pdf == null ? 'No PDF selected' : p.basename(pdf.path),
+              ),
               subtitle: pdf == null ? null : Text('$_pageCount page(s)'),
               trailing: TextButton(
                 onPressed: _pick,
@@ -185,8 +216,10 @@ class _PdfToImagesTabState extends State<_PdfToImagesTab> {
             ),
           ),
           const SizedBox(height: 12),
-          Text('Each page is exported as a PNG image.',
-              style: Theme.of(context).textTheme.bodySmall),
+          Text(
+            'Each page is exported as a PNG image.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
           const Spacer(),
           FilledButton.icon(
             onPressed: pdf != null ? _export : null,

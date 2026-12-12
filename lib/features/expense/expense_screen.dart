@@ -231,32 +231,34 @@ class _ExpenseViewState extends State<_ExpenseView> {
         ),
         Expanded(
           flex: 2,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (var i = 0; i < entries.length; i++)
-                Row(
-                  children: [
-                    Container(
-                      width: 10,
-                      height: 10,
-                      margin: const EdgeInsets.only(right: 6),
-                      decoration: BoxDecoration(
-                        color: colors[i % colors.length],
-                        shape: BoxShape.circle,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var i = 0; i < entries.length; i++)
+                  Row(
+                    children: [
+                      Container(
+                        width: 10,
+                        height: 10,
+                        margin: const EdgeInsets.only(right: 6),
+                        decoration: BoxDecoration(
+                          color: colors[i % colors.length],
+                          shape: BoxShape.circle,
+                        ),
                       ),
-                    ),
-                    Expanded(
-                      child: Text(
-                        entries[i].key,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      Expanded(
+                        child: Text(
+                          entries[i].key,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-            ],
+                    ],
+                  ),
+              ],
+            ),
           ),
         ),
       ],
@@ -477,6 +479,13 @@ class _AddEntrySheetState extends State<_AddEntrySheet> {
     _syncCategory();
   }
 
+  @override
+  void dispose() {
+    _amount.dispose();
+    _note.dispose();
+    super.dispose();
+  }
+
   void _syncCategory() {
     final cats = widget.provider.categories
         .where((c) => c.type == _type)
@@ -581,7 +590,7 @@ class _AddEntrySheetState extends State<_AddEntrySheet> {
   Widget build(BuildContext context) {
     final p = widget.provider;
     final cats = p.categories.where((c) => c.type == _type).toList();
-    return Padding(
+    return SingleChildScrollView(
       padding: EdgeInsets.only(
         left: 16,
         right: 16,
@@ -720,13 +729,21 @@ class _AddEntrySheetState extends State<_AddEntrySheet> {
               onPressed: () async {
                 final v = await _prompt(context, 'Budget amount');
                 final amt = double.tryParse(v ?? '');
-                if (amt != null) {
-                  await p.setBudget(_categoryId, amt, _date);
-                  if (context.mounted) {
+                if (amt == null || !amt.isFinite || amt <= 0) {
+                  if (v != null && context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Budget saved')),
+                      const SnackBar(
+                        content: Text('Enter a budget greater than 0'),
+                      ),
                     );
                   }
+                  return;
+                }
+                await p.setBudget(_categoryId, amt, _date);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Budget saved')),
+                  );
                 }
               },
             ),

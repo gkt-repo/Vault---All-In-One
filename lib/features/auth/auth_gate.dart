@@ -38,8 +38,8 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     super.didChangeDependencies();
     if (_attemptedAutoUnlock) return;
     _attemptedAutoUnlock = true;
-    // Wait until providers are available, then silently try the one space the
-    // user explicitly configured for no startup authentication. A failure is
+    // Wait until providers are available, then silently try the one space
+    // configured for no startup authentication. A failure is
     // intentionally invisible: the normal Login screen remains usable.
     WidgetsBinding.instance.addPostFrameCallback((_) => _tryAutoUnlock());
   }
@@ -48,8 +48,14 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // The root app locks a vault when backgrounded. In no-auth mode, returning
     // to the foreground should reopen the chosen encrypted space without a
-    // prompt, just like a cold launch does.
-    if (state == AppLifecycleState.resumed) _tryAutoUnlock();
+    // prompt, just like a cold launch does. Skip if the user pushed Login /
+    // Register on top so auto-unlock cannot yank them out of that flow.
+    if (state == AppLifecycleState.resumed) {
+      final route = ModalRoute.of(context);
+      if (route == null || route.isCurrent) {
+        _tryAutoUnlock();
+      }
+    }
   }
 
   Future<void> _tryAutoUnlock() async {
@@ -139,7 +145,7 @@ class _LaunchScreen extends StatelessWidget {
                           ],
                         ).createShader(bounds),
                         child: Text(
-                          'ALL IN ONE',
+                          'CAMPUSVAULT',
                           textAlign: TextAlign.center,
                           style: GoogleFonts.inter(
                             fontSize: 11,
@@ -197,7 +203,7 @@ class _LaunchScreen extends StatelessWidget {
                         style: OutlinedButton.styleFrom(
                           minimumSize: const Size.fromHeight(52),
                           side: BorderSide(
-                            color: scheme.outlineVariant.withValues(alpha: 1.5),
+                            color: scheme.outlineVariant.withValues(alpha: 0.7),
                             width: 1.2,
                           ),
                           shape: RoundedRectangleBorder(
@@ -448,9 +454,8 @@ class _LogoBadgeState extends State<_LogoBadge>
     final scheme = Theme.of(context).colorScheme;
     return AnimatedBuilder(
       animation: _glow,
-      builder: (context, child) {
-        final glowAlpha = 0.35 + _glow.value * 0.25;
-        final glowSpread = -4.0 + _glow.value * 6.0;
+      builder: (context, _) {
+        final glowAlpha = 0.38 + _glow.value * 0.22;
         return Stack(
           alignment: Alignment.center,
           children: [
@@ -469,51 +474,39 @@ class _LogoBadgeState extends State<_LogoBadge>
               ),
             ),
             // Inner badge
-            child!,
+            Container(
+              width: 104,
+              height: 104,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(30),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color.lerp(scheme.primary, Colors.white, 0.20)!,
+                    scheme.primary,
+                    Color.lerp(scheme.primary, Colors.black, 0.25)!,
+                  ],
+                  stops: const [0.0, 0.5, 1.0],
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: scheme.primary.withValues(alpha: glowAlpha),
+                    blurRadius: 28 + _glow.value * 16,
+                    spreadRadius: -4 + _glow.value * 4,
+                    offset: const Offset(0, 10),
+                  ),
+                ],
+              ),
+              child: const Icon(
+                Icons.shield_moon_rounded,
+                size: 50,
+                color: Colors.white,
+              ),
+            ),
           ],
         );
       },
-      child: Builder(
-        builder: (context) {
-          final scheme = Theme.of(context).colorScheme;
-          return AnimatedBuilder(
-            animation: _glow,
-            builder: (context, child) {
-              final glowAlpha = 0.38 + _glow.value * 0.22;
-              return Container(
-                width: 104,
-                height: 104,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(30),
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      Color.lerp(scheme.primary, Colors.white, 0.20)!,
-                      scheme.primary,
-                      Color.lerp(scheme.primary, Colors.black, 0.25)!,
-                    ],
-                    stops: const [0.0, 0.5, 1.0],
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: scheme.primary.withValues(alpha: glowAlpha),
-                      blurRadius: 28 + _glow.value * 16,
-                      spreadRadius: -4 + _glow.value * 4,
-                      offset: const Offset(0, 10),
-                    ),
-                  ],
-                ),
-                child: const Icon(
-                  Icons.shield_moon_rounded,
-                  size: 50,
-                  color: Colors.white,
-                ),
-              );
-            },
-          );
-        },
-      ),
     );
   }
 }
@@ -615,12 +608,6 @@ class _CredentialScreenState extends State<_CredentialScreen> {
     try {
       if (_isRegister) {
         await manager.register(pw);
-        // First-time space setup: offer to configure startup authentication
-        // right now, while the password is still in scope, so the user
-        // doesn't need to hunt for this in Settings → Security later.
-        if (mounted) {
-          await _showFirstTimeAuthSetup(context, manager, pw);
-        }
       } else {
         await manager.login(pw);
       }
@@ -740,7 +727,9 @@ class _CredentialScreenState extends State<_CredentialScreen> {
                             Expanded(
                               child: Text(
                                 _isRegister
-                                    ? 'Choose a strong password for a new, fully-encrypted space.'
+                                    ? 'Choose a strong password for a new, fully-encrypted space. '
+                                          'After setup, it opens automatically. You can require '
+                                          'authentication in Settings → Security.'
                                     : 'Enter your space password to unlock with biometrics.',
                                 style: GoogleFonts.inter(
                                   fontSize: 13.5,
@@ -825,10 +814,10 @@ class _CredentialScreenState extends State<_CredentialScreen> {
                                       const SizedBox(width: 10),
                                       Expanded(
                                         child: Text(
-                                          'There is NO recovery. If you forget this password, the '
-                                          'space and its data are gone forever.\n\n'
-                                          'Changing fingerprints in system settings permanently '
-                                          'invalidates this space — even with the correct password.',
+                                          'Keep your password safe if you enable startup '
+                                          'authentication. There is no password recovery.\n\n'
+                                          'Changing fingerprints in system settings can prevent '
+                                          'password + fingerprint login.',
                                           style: GoogleFonts.inter(
                                             fontSize: 12.5,
                                             height: 1.55,
@@ -864,221 +853,6 @@ class _CredentialScreenState extends State<_CredentialScreen> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  /// Shows a bottom sheet after first-time registration asking whether the user
-  /// wants to skip startup authentication (auto-unlock). The [password] is
-  /// passed in directly since it was just entered — no re-prompt needed.
-  Future<void> _showFirstTimeAuthSetup(
-    BuildContext context,
-    VaultManager manager,
-    String password,
-  ) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isDismissible: false,
-      enableDrag: false,
-      showDragHandle: false,
-      isScrollControlled: true,
-      builder: (_) =>
-          _FirstTimeAuthSheet(manager: manager, password: password),
-    );
-  }
-}
-
-// ─── First-time auth setup sheet ─────────────────────────────────────────────
-
-/// Bottom sheet shown once after space creation to let the user choose whether
-/// they want startup authentication on or off from the very first launch.
-class _FirstTimeAuthSheet extends StatefulWidget {
-  const _FirstTimeAuthSheet({
-    required this.manager,
-    required this.password,
-  });
-
-  final VaultManager manager;
-  final String password;
-
-  @override
-  State<_FirstTimeAuthSheet> createState() => _FirstTimeAuthSheetState();
-}
-
-class _FirstTimeAuthSheetState extends State<_FirstTimeAuthSheet> {
-  bool _busy = false;
-  String? _error;
-
-  Future<void> _enableAutoOpen() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await widget.manager.enableNoAuthentication(widget.password);
-      if (mounted) Navigator.pop(context);
-    } on BiometricException {
-      setState(() {
-        _busy = false;
-        _error =
-            'Fingerprint check failed. You can change this later in Settings → Security.';
-      });
-    } on VaultException catch (e) {
-      setState(() {
-        _busy = false;
-        _error = e.message;
-      });
-    } catch (e) {
-      setState(() {
-        _busy = false;
-        _error = 'Could not update: $e';
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 32, 24, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Icon badge
-            Center(
-              child: Container(
-                width: 68,
-                height: 68,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      Color.lerp(scheme.primary, Colors.white, 0.20)!,
-                      scheme.primary,
-                    ],
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: scheme.primary.withValues(alpha: 0.35),
-                      blurRadius: 20,
-                      offset: const Offset(0, 6),
-                    ),
-                  ],
-                ),
-                child: const Icon(
-                  Icons.lock_open_rounded,
-                  color: Colors.white,
-                  size: 30,
-                ),
-              ),
-            ),
-            const SizedBox(height: 22),
-            Text(
-              'Require authentication on startup?',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.titleLarge?.copyWith(
-                letterSpacing: -0.4,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              'Each time you open the app, do you want to verify with '
-              'your password and fingerprint?',
-              textAlign: TextAlign.center,
-              style: GoogleFonts.inter(
-                fontSize: 14,
-                color: scheme.onSurfaceVariant,
-                height: 1.5,
-              ),
-            ),
-            const SizedBox(height: 22),
-            // Security note
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: scheme.primaryContainer.withValues(
-                  alpha: isDark ? 0.25 : 0.45,
-                ),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: scheme.primary.withValues(alpha: 0.16),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.info_outline_rounded,
-                    size: 16,
-                    color: scheme.primary,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'You can change this anytime in Settings → Security.',
-                      style: GoogleFonts.inter(
-                        fontSize: 12.5,
-                        color: scheme.onSurfaceVariant,
-                        height: 1.4,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                _error!,
-                textAlign: TextAlign.center,
-                style: GoogleFonts.inter(
-                  fontSize: 13,
-                  color: scheme.error,
-                ),
-              ),
-            ],
-            const SizedBox(height: 24),
-            // "Yes, require auth" — the secure default
-            _GradientButton(
-              icon: _busy
-                  ? Icons.hourglass_top_rounded
-                  : Icons.fingerprint_rounded,
-              label: _busy ? 'Applying…' : 'Yes, require authentication',
-              onPressed: _busy ? () {} : () => Navigator.pop(context),
-              scheme: scheme,
-            ),
-            const SizedBox(height: 10),
-            // "No, open automatically" — calls enableNoAuthentication
-            OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size.fromHeight(52),
-                side: BorderSide(color: scheme.outlineVariant, width: 1.2),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                textStyle: GoogleFonts.inter(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 15,
-                ),
-              ),
-              icon: _busy
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.lock_open_rounded),
-              label: const Text('No, open automatically'),
-              onPressed: _busy ? null : _enableAutoOpen,
-            ),
-          ],
-        ),
       ),
     );
   }

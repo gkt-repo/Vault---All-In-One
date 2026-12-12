@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -17,7 +16,11 @@ class FeatureShortcutController extends ChangeNotifier {
   String? get pendingFeatureId => _pendingFeatureId;
 
   Future<void> initialize() async {
-    if (_initialized || kIsWeb || !Platform.isAndroid) return;
+    if (_initialized ||
+        kIsWeb ||
+        defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
     _initialized = true;
     _channel.setMethodCallHandler(_handleMethodCall);
     try {
@@ -30,10 +33,19 @@ class FeatureShortcutController extends ChangeNotifier {
     } on PlatformException {
       // Shortcut launch should never block normal app startup.
     }
+    try {
+      await _channel.invokeMethod<void>('disableUnavailableFeatureShortcuts', {
+        'featureIds': FeatureRegistry.byId.keys.toList(),
+      });
+    } on MissingPluginException {
+      // Older native bridges may not support shortcut cleanup yet.
+    } on PlatformException {
+      // Launcher cleanup should never block normal app startup.
+    }
   }
 
   Future<bool> createPinnedShortcut(FeatureMeta feature) async {
-    if (kIsWeb || !Platform.isAndroid) return false;
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
     try {
       final created = await _channel.invokeMethod<bool>(
         'createPinnedFeatureShortcut',

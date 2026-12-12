@@ -33,8 +33,10 @@ class MediaStore {
   String? _dir;
 
   /// Plaintext bytes cache keyed by token, so repeated rebuilds of an image
-  /// don't re-read + re-decrypt. Dropped (and thus wiped) on [close].
+  /// don't re-read + re-decrypt. Bounded and wiped on [close].
   final Map<String, Uint8List> _cache = {};
+  static const int _maxCacheEntries = 16;
+  static const int _maxCachedBlobBytes = 8 * 1024 * 1024;
 
   /// Plaintext files written out for the document "handoff" (see [openTemp]).
   /// Tracked so they can be purged on [close] (lock / background) — the decrypted
@@ -52,15 +54,27 @@ class MediaStore {
     await Directory(dir).create(recursive: true);
   }
 
-  /// Tear down: zero the key, clear the decrypted-bytes cache, and purge any
-  /// plaintext document handoffs written out during the session.
+  /// Tear down: zero the key, wipe and clear the decrypted-bytes cache, and
+  /// purge any plaintext document handoffs written out during the session.
   void close() {
     final k = _key;
     if (k != null) VaultCrypto.zero(k);
     _key = null;
     _dir = null;
+    for (final entry in _cache.values) {
+      VaultCrypto.zero(entry);
+    }
     _cache.clear();
     _purgeHandoffs();
+  }
+
+  void _cachePut(String token, Uint8List bytes) {
+    if (bytes.length > _maxCachedBlobBytes) return;
+    _cache.remove(token);
+    while (_cache.length >= _maxCacheEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+    _cache[token] = bytes;
   }
 
   void _purgeHandoffs() {
@@ -123,7 +137,7 @@ class MediaStore {
     final token = VaultCrypto.toHex(VaultCrypto.randomBytes(16));
     final blob = await VaultCrypto.aesGcmWrap(bytes, key);
     await File(p.join(dir, token)).writeAsBytes(blob, flush: true);
-    _cache[token] = bytes;
+    _cachePut(token, bytes);
     if (deleteSource) {
       try {
         if (secureDelete) {
@@ -156,7 +170,7 @@ class MediaStore {
       final f = File(p.join(dir, token));
       if (!await f.exists()) return null;
       final clear = await VaultCrypto.aesGcmUnwrap(await f.readAsBytes(), key);
-      if (clear != null) _cache[token] = clear;
+      if (clear != null) _cachePut(token, clear);
       return clear;
     }
     // Legacy: pre-Phase 2 rows stored a bare absolute path to a plaintext file.
@@ -182,7 +196,8 @@ class MediaStore {
     final dir = _dir;
     if (dir == null) return;
     final token = _tokenOf(ref);
-    _cache.remove(token);
+    final removed = _cache.remove(token);
+    if (removed != null) VaultCrypto.zero(removed);
     try {
       final f = File(p.join(dir, token));
       if (await f.exists()) await f.delete();

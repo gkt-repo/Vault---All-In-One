@@ -1,19 +1,26 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
+
 import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter/material.dart';
+
 import 'college_models.dart';
-import 'result_webview_screen.dart';
+import 'nith_batch_prefetcher.dart';
+import 'nith_result_scraper.dart';
 import 'result_api_service.dart';
+import 'result_webview_screen.dart';
 
 class ResultScreen extends StatefulWidget {
   final CachedStudentResult resultData;
   final String year;
   final String officialUrl;
+  final bool checkUpdatesOnOpen;
 
   const ResultScreen({
     super.key,
     required this.resultData,
     required this.year,
     required this.officialUrl,
+    this.checkUpdatesOnOpen = true,
   });
 
   @override
@@ -21,34 +28,179 @@ class ResultScreen extends StatefulWidget {
 }
 
 class _ResultScreenState extends State<ResultScreen> {
-  bool _isRefreshing = false;
+  late CachedStudentResult _resultData;
+  final PrefetchCancelToken _prefetchToken = PrefetchCancelToken();
+  bool _isBackgroundChecking = false;
+  bool _isManualRefreshing = false;
+  bool _bucketPrefetchStarted = false;
 
-  Future<void> _forceRefresh() async {
-    setState(() => _isRefreshing = true);
-    await ResultApiService.refreshResult(widget.resultData.rollNo);
-    if (!mounted) return;
-    setState(() => _isRefreshing = false);
-    
-    // After clearing the cache, open the WebView to re-fetch the latest data.
-    // The next time the user searches, it will be cached again.
-    Navigator.of(context).pushReplacement(
+  @override
+  void initState() {
+    super.initState();
+    _resultData = widget.resultData;
+    if (widget.checkUpdatesOnOpen) {
+      unawaited(_syncWithOfficialPortal(isManual: false));
+    } else {
+      unawaited(_startBucketPrefetch());
+    }
+  }
+
+  @override
+  void dispose() {
+    _prefetchToken.cancel();
+    super.dispose();
+  }
+
+  Future<void> _startBucketPrefetch() async {
+    if (_bucketPrefetchStarted || !mounted || _prefetchToken.isCancelled) {
+      return;
+    }
+    _bucketPrefetchStarted = true;
+
+    final savedCount = await NithBatchPrefetcher.prefetchBucket(
+      rollNo: _resultData.rollNo,
+      year: widget.year,
+      cancelToken: _prefetchToken,
+    );
+    if (!mounted || _prefetchToken.isCancelled || savedCount <= 0) return;
+
+    if (_resultData.rankings.branchRank == 0 ||
+        _resultData.rankings.yearRank == 0) {
+      final cacheResp = await ResultApiService.checkCache(_resultData.rollNo);
+      if (!mounted || _prefetchToken.isCancelled) return;
+      if (cacheResp.cached && cacheResp.data != null) {
+        setState(() => _resultData = cacheResp.data!);
+      }
+    }
+  }
+
+  Future<void> _syncWithOfficialPortal({required bool isManual}) async {
+    if (_isBackgroundChecking || _isManualRefreshing) return;
+    if (isManual) {
+      _prefetchToken.cancel();
+    }
+
+    setState(() {
+      if (isManual) {
+        _isManualRefreshing = true;
+      } else {
+        _isBackgroundChecking = true;
+      }
+    });
+
+    try {
+      final outcome = await NithResultScraper.fetchResult(
+        _resultData.rollNo,
+        widget.year,
+      );
+      if (!mounted) return;
+
+      if (outcome.status == NithScrapeStatus.found && outcome.result != null) {
+        final fresh = outcome.result!;
+        final changed = NithResultScraper.hasResultChanged(_resultData, fresh);
+
+        if (changed) {
+          final saved = await ResultApiService.submitToCache(
+            fresh.toCachePayload(),
+          );
+          CachedStudentResult? reloaded;
+          if (saved) {
+            final cacheResp = await ResultApiService.checkCache(
+              _resultData.rollNo,
+            );
+            if (cacheResp.cached) {
+              reloaded = cacheResp.data;
+            }
+          }
+          if (!mounted) return;
+
+          final updatedData =
+              reloaded ??
+              fresh.toCachedStudentResult(
+                rankings: _resultData.rankings,
+                branch: _resultData.branch,
+                programme: _resultData.programme,
+                batch: _resultData.batch,
+              );
+
+          setState(() => _resultData = updatedData);
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              const SnackBar(
+                content: Text('Result updated from official NITH portal.'),
+              ),
+            );
+        } else if (isManual) {
+          final cacheResp = await ResultApiService.checkCache(
+            _resultData.rollNo,
+          );
+          if (!mounted) return;
+          if (cacheResp.cached && cacheResp.data != null) {
+            setState(() => _resultData = cacheResp.data!);
+          }
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              const SnackBar(content: Text('Result is already up to date.')),
+            );
+        }
+      } else if (isManual) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                outcome.message ?? 'Could not refresh from NITH portal.',
+              ),
+              action: SnackBarAction(
+                label: 'Visit Portal',
+                onPressed: _openOfficialPortal,
+              ),
+            ),
+          );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isBackgroundChecking = false;
+          _isManualRefreshing = false;
+        });
+        if (!isManual) {
+          unawaited(_startBucketPrefetch());
+        }
+      }
+    }
+  }
+
+  Future<void> _openOfficialPortal() async {
+    final updatedInWebView = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => ResultWebViewScreen(
-          rollNumber: widget.resultData.rollNo,
+          rollNumber: _resultData.rollNo,
           year: widget.year,
           initialUrl: widget.officialUrl,
         ),
       ),
     );
+    if (!mounted) return;
+    if (updatedInWebView == true) {
+      final cacheResp = await ResultApiService.checkCache(_resultData.rollNo);
+      if (!mounted) return;
+      if (cacheResp.cached && cacheResp.data != null) {
+        setState(() => _resultData = cacheResp.data!);
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final busy = _isBackgroundChecking || _isManualRefreshing;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Result Analytics'),
         actions: [
-          if (_isRefreshing)
+          if (_isManualRefreshing)
             const Padding(
               padding: EdgeInsets.all(16.0),
               child: SizedBox(
@@ -60,39 +212,59 @@ class _ResultScreenState extends State<ResultScreen> {
           else
             IconButton(
               icon: const Icon(Icons.refresh),
-              tooltip: 'Force refresh from server',
-              onPressed: _forceRefresh,
+              tooltip: 'Refresh from NITH portal',
+              onPressed: busy
+                  ? null
+                  : () => _syncWithOfficialPortal(isManual: true),
             ),
         ],
+        bottom: _isBackgroundChecking
+            ? const PreferredSize(
+                preferredSize: Size.fromHeight(2),
+                child: LinearProgressIndicator(minHeight: 2),
+              )
+            : null,
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (_isBackgroundChecking)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.sync,
+                      size: 16,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Checking official portal for updates…',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             _buildStudentInfo(context),
             const SizedBox(height: 16),
             _buildHighlights(context),
             const SizedBox(height: 16),
             _buildRankings(context),
             const SizedBox(height: 16),
-            if (widget.resultData.semesterResults.isNotEmpty)
+            if (_resultData.semesterResults.isNotEmpty)
               _buildTrendChart(context),
             const SizedBox(height: 16),
-            ...widget.resultData.semesterResults.map((sem) => _buildSemesterCard(context, sem)),
+            ..._resultData.semesterResults.map(
+              (sem) => _buildSemesterCard(context, sem),
+            ),
             const SizedBox(height: 24),
             FilledButton.icon(
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => ResultWebViewScreen(
-                      rollNumber: widget.resultData.rollNo,
-                      year: widget.year,
-                      initialUrl: widget.officialUrl,
-                    ),
-                  ),
-                );
-              },
+              onPressed: _openOfficialPortal,
               icon: const Icon(Icons.open_in_browser),
               label: const Text('View Original on NITH Portal'),
             ),
@@ -111,18 +283,22 @@ class _ResultScreenState extends State<ResultScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              widget.resultData.name,
-              style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
+              _resultData.name,
+              style: theme.textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
             ),
             const SizedBox(height: 8),
             Text(
-              'Roll No: ${widget.resultData.rollNo}',
+              'Roll No: ${_resultData.rollNo}',
               style: theme.textTheme.titleMedium,
             ),
             const SizedBox(height: 4),
             Text(
-              '${widget.resultData.programme} in ${widget.resultData.branch}',
-              style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              '${_resultData.programme} in ${_resultData.branch}',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
           ],
         ),
@@ -136,7 +312,7 @@ class _ResultScreenState extends State<ResultScreen> {
         Expanded(
           child: _StatCard(
             title: 'CGPA',
-            value: widget.resultData.cgpa.toStringAsFixed(2),
+            value: _resultData.cgpa.toStringAsFixed(2),
             color: Colors.blue,
           ),
         ),
@@ -144,7 +320,7 @@ class _ResultScreenState extends State<ResultScreen> {
         Expanded(
           child: _StatCard(
             title: 'Latest SGPA',
-            value: widget.resultData.sgpa.toStringAsFixed(2),
+            value: _resultData.sgpa.toStringAsFixed(2),
             color: Colors.teal,
           ),
         ),
@@ -154,7 +330,7 @@ class _ResultScreenState extends State<ResultScreen> {
 
   Widget _buildRankings(BuildContext context) {
     // Full locked state — branch threshold not yet met
-    if (widget.resultData.rankings.branchRank == 0) {
+    if (_resultData.rankings.branchRank == 0) {
       return Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
@@ -202,8 +378,14 @@ class _ResultScreenState extends State<ResultScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
-              _RankBadge(label: 'Branch Rank', rank: widget.resultData.rankings.branchRank),
-              _RankBadge(label: 'Year Rank', rank: widget.resultData.rankings.yearRank),
+              _RankBadge(
+                label: 'Branch Rank',
+                rank: _resultData.rankings.branchRank,
+              ),
+              _RankBadge(
+                label: 'Year Rank',
+                rank: _resultData.rankings.yearRank,
+              ),
             ],
           ),
         ],
@@ -212,7 +394,8 @@ class _ResultScreenState extends State<ResultScreen> {
   }
 
   Widget _buildTrendChart(BuildContext context) {
-    final semesters = widget.resultData.semesterResults;
+    final semesters = [..._resultData.semesterResults]
+      ..sort((a, b) => a.semester.compareTo(b.semester));
     if (semesters.length < 2) return const SizedBox.shrink();
 
     return Card(
@@ -229,8 +412,12 @@ class _ResultScreenState extends State<ResultScreen> {
                 LineChartData(
                   gridData: const FlGridData(show: false),
                   titlesData: FlTitlesData(
-                    rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                    topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                    rightTitles: const AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
+                    topTitles: const AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
                     bottomTitles: AxisTitles(
                       sideTitles: SideTitles(
                         showTitles: true,
@@ -247,7 +434,9 @@ class _ResultScreenState extends State<ResultScreen> {
                   borderData: FlBorderData(show: false),
                   lineBarsData: [
                     LineChartBarData(
-                      spots: semesters.map((s) => FlSpot(s.semester.toDouble(), s.sgpa)).toList(),
+                      spots: semesters
+                          .map((s) => FlSpot(s.semester.toDouble(), s.sgpa))
+                          .toList(),
                       isCurved: true,
                       color: Theme.of(context).colorScheme.primary,
                       barWidth: 3,
@@ -255,7 +444,9 @@ class _ResultScreenState extends State<ResultScreen> {
                       dotData: const FlDotData(show: true),
                       belowBarData: BarAreaData(
                         show: true,
-                        color: Theme.of(context).colorScheme.primary.withOpacity(0.1),
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.primary.withValues(alpha: 0.1),
                       ),
                     ),
                   ],
@@ -275,7 +466,9 @@ class _ResultScreenState extends State<ResultScreen> {
       margin: const EdgeInsets.only(bottom: 12),
       child: ExpansionTile(
         title: Text('Semester ${sem.semester}'),
-        subtitle: Text('SGPA: ${sem.sgpa.toStringAsFixed(2)} | CGPA: ${sem.cgpa.toStringAsFixed(2)}'),
+        subtitle: Text(
+          'SGPA: ${sem.sgpa.toStringAsFixed(2)} | CGPA: ${sem.cgpa.toStringAsFixed(2)}',
+        ),
         children: [
           if (sem.subjects.isNotEmpty)
             SingleChildScrollView(
@@ -287,14 +480,25 @@ class _ResultScreenState extends State<ResultScreen> {
                   DataColumn(label: Text('Cr')),
                   DataColumn(label: Text('Grade')),
                 ],
-                rows: sem.subjects.map((sub) => DataRow(
-                  cells: [
-                    DataCell(Text(sub.subjectCode)),
-                    DataCell(Text(sub.subjectName)),
-                    DataCell(Text(sub.credits.toString())),
-                    DataCell(Text(sub.grade, style: const TextStyle(fontWeight: FontWeight.bold))),
-                  ],
-                )).toList(),
+                rows: sem.subjects
+                    .map(
+                      (sub) => DataRow(
+                        cells: [
+                          DataCell(Text(sub.subjectCode)),
+                          DataCell(Text(sub.subjectName)),
+                          DataCell(Text(sub.credits.toString())),
+                          DataCell(
+                            Text(
+                              sub.grade,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                    .toList(),
               ),
             ),
         ],
@@ -308,20 +512,34 @@ class _StatCard extends StatelessWidget {
   final String value;
   final Color color;
 
-  const _StatCard({required this.title, required this.value, required this.color});
+  const _StatCard({
+    required this.title,
+    required this.value,
+    required this.color,
+  });
 
   @override
   Widget build(BuildContext context) {
     return Card(
-      color: color.withOpacity(0.1),
+      color: color.withValues(alpha: 0.1),
       elevation: 0,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           children: [
-            Text(title, style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+            Text(
+              title,
+              style: TextStyle(color: color, fontWeight: FontWeight.w600),
+            ),
             const SizedBox(height: 8),
-            Text(value, style: TextStyle(color: color, fontSize: 24, fontWeight: FontWeight.bold)),
+            Text(
+              value,
+              style: TextStyle(
+                color: color,
+                fontSize: 24,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
           ],
         ),
       ),

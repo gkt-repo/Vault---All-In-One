@@ -78,6 +78,38 @@ class _SyllabusScreenState extends State<SyllabusScreen> {
               onSelected: (value) => setState(() => _curriculum = value),
             ),
           ],
+          if (_program == 'B.Arch') ...[
+            const SizedBox(height: 24),
+            Text(
+              'B.Arch Syllabus',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Open the official NIT Hamirpur course structure and syllabus portal.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 10),
+            _SyllabusTile(
+              title: 'Course structure & B.Arch syllabus',
+              subtitle: 'nith.ac.in',
+              onTap: () async {
+                final opened = await launchUrl(
+                  Uri.parse(
+                    'https://nith.ac.in/index.php/bachelor-course-structure-syllabus',
+                  ),
+                  mode: LaunchMode.externalApplication,
+                );
+                if (!opened && context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Could not open the syllabus portal.'),
+                    ),
+                  );
+                }
+              },
+            ),
+          ],
           if (showBranches) ...[
             const SizedBox(height: 24),
             Text(

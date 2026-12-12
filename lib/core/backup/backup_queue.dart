@@ -113,12 +113,14 @@ class BackupQueue {
         return path;
       });
       if (claimed == null) continue;
+      var uploaded = false;
       try {
         await settings.reload();
         if (!settings.isCloudBackupDueFor(id)) continue;
         final bytes = await File(claimed).readAsBytes();
         await upload(bytes, id);
         await settings.recordCloudBackup(id, DateTime.now());
+        uploaded = true;
       } catch (e) {
         debugPrint('Automatic backup upload failed: $e');
         succeeded = false;
@@ -130,18 +132,40 @@ class BackupQueue {
             whereArgs: [id],
           );
           if (current.isEmpty) return true;
+          final currentPath = current.single['path'] as String;
+          if (uploaded && currentPath == claimed) {
+            final deleted = await txn.delete(
+              'snapshot',
+              where: 'id = ? AND path = ? AND leaseOwner = ?',
+              whereArgs: [id, claimed, owner],
+            );
+            return deleted == 1;
+          }
           final released = await txn.update(
             'snapshot',
             {'leaseOwner': null, 'leasePath': null, 'leaseUntil': 0},
             where: 'id = ? AND leaseOwner = ?',
             whereArgs: [id, owner],
           );
-          return released == 1 && current.single['path'] != claimed;
+          return released == 1 && currentPath != claimed;
         });
         if (obsolete) await _delete(claimed);
       }
     }
     return succeeded;
+  }
+
+  Future<void> remove(String id) async {
+    final rows = await _db.transaction((txn) async {
+      final rows = await txn.query(
+        'snapshot',
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      await txn.delete('snapshot', where: 'id = ?', whereArgs: [id]);
+      return rows;
+    });
+    await _deleteUnleasedFiles(rows);
   }
 
   Future<void> clear() async {
@@ -150,6 +174,12 @@ class BackupQueue {
       await txn.delete('snapshot');
       return rows;
     });
+    await _deleteUnleasedFiles(rows);
+  }
+
+  static Future<void> _deleteUnleasedFiles(
+    List<Map<String, Object?>> rows,
+  ) async {
     for (final row in rows) {
       if (row['leaseOwner'] == null || row['path'] != row['leasePath']) {
         await _delete(row['path'] as String);

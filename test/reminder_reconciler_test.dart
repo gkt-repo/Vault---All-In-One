@@ -9,6 +9,7 @@ void main() {
   sqfliteFfiInit();
   final calls = <MethodCall>[];
   late Database db;
+
   setUpAll(() {
     AndroidFlutterLocalNotificationsPlugin.registerWith();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -25,6 +26,7 @@ void main() {
           },
         );
   });
+
   setUp(() async {
     calls.clear();
     db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
@@ -32,13 +34,17 @@ void main() {
       'CREATE TABLE bill(id TEXT PRIMARY KEY, name TEXT, type TEXT, dueDate INTEGER, reminderDate INTEGER, paid INTEGER, notifId INTEGER)',
     );
     await db.execute(
+      'CREATE TABLE task_reminder(id TEXT PRIMARY KEY, title TEXT NOT NULL, notes TEXT, remindAt INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0, notifId INTEGER, createdAt INTEGER NOT NULL)',
+    );
+    await db.execute(
       'CREATE TABLE vehicle(id TEXT PRIMARY KEY, name TEXT, insuranceExpiry INTEGER)',
     );
   });
+
   tearDown(() => db.close());
 
   test(
-    'rebuild restores future alarms and clears paid or expired bill IDs',
+    'rebuild restores active borrow/lend/renter alarms and cancels retired bill & vehicle reminders',
     () async {
       final future = DateTime.now().add(const Duration(days: 30));
       final past = DateTime.now().subtract(const Duration(days: 3));
@@ -47,8 +53,8 @@ void main() {
         ('rent', 'Renter', 0, future),
         ('borrow', 'Borrow', 0, future),
         ('lend', 'Amount Receivable', 0, future),
-        ('paid', 'Water', 1, future),
-        ('past', 'Water', 0, past),
+        ('paid', 'Borrow', 1, future),
+        ('past', 'Renter', 0, past),
       ]) {
         await db.insert('bill', {
           'id': id,
@@ -64,29 +70,41 @@ void main() {
         'name': 'Car',
         'insuranceExpiry': future.millisecondsSinceEpoch,
       });
+
       await ReminderReconciler.rebuild(db);
+
       final alarms = calls.where((c) => c.method == 'zonedSchedule').toList();
-      expect(alarms, hasLength(5));
+      expect(alarms, hasLength(3));
       expect(
         alarms.map((c) => c.arguments['title']),
         containsAll([
-          'Bill due: bill',
           'Rent due: rent',
           'Repayment due: borrow',
           'Amount due: lend',
-          'Insurance expiring: Car',
         ]),
+      );
+      expect(
+        alarms.map((c) => c.arguments['title']),
+        isNot(contains('Bill due: bill')),
+      );
+      expect(
+        calls.where((c) => c.method == 'cancel').map((c) => c.arguments['id']),
+        contains('vehicle-ins-car'.hashCode & 0x7fffffff),
       );
       final rows = await db.query('bill');
       expect(
         rows
-            .where((r) => r['id'] == 'paid' || r['id'] == 'past')
+            .where(
+              (r) => r['id'] == 'bill' || r['id'] == 'paid' || r['id'] == 'past',
+            )
             .every((r) => r['notifId'] == null),
         isTrue,
       );
       expect(
         rows
-            .where((r) => r['id'] != 'paid' && r['id'] != 'past')
+            .where(
+              (r) => r['id'] != 'bill' && r['id'] != 'paid' && r['id'] != 'past',
+            )
             .every((r) => r['notifId'] != null),
         isTrue,
       );
@@ -97,8 +115,9 @@ void main() {
     final due = DateTime.now().add(const Duration(days: 30));
     final reminder = DateTime(due.year, due.month, due.day - 2);
     await db.insert('bill', {
-      'id': 'bill',
-      'name': 'Bill',
+      'id': 'borrow_entry',
+      'name': 'Alex',
+      'type': 'Borrow',
       'paid': 0,
       'dueDate': due.millisecondsSinceEpoch,
       'reminderDate': reminder.millisecondsSinceEpoch,
@@ -110,4 +129,63 @@ void main() {
     );
     expect(scheduled, DateTime(reminder.year, reminder.month, reminder.day, 9));
   });
+
+  test(
+    'rebuild restores active future task reminders and clears past or completed ones',
+    () async {
+      final now = DateTime.now();
+      final future = DateTime(now.year, now.month, now.day + 2, 14, 30);
+      final past = DateTime(now.year, now.month, now.day - 1, 9, 0);
+
+      await db.insert('task_reminder', {
+        'id': 't_active',
+        'title': 'Submit project',
+        'notes': 'Upload PDF',
+        'remindAt': future.millisecondsSinceEpoch,
+        'done': 0,
+        'notifId': 901,
+        'createdAt': now.millisecondsSinceEpoch,
+      });
+      await db.insert('task_reminder', {
+        'id': 't_done',
+        'title': 'Completed task',
+        'notes': null,
+        'remindAt': future.millisecondsSinceEpoch,
+        'done': 1,
+        'notifId': 902,
+        'createdAt': now.millisecondsSinceEpoch,
+      });
+      await db.insert('task_reminder', {
+        'id': 't_past',
+        'title': 'Missed task',
+        'notes': null,
+        'remindAt': past.millisecondsSinceEpoch,
+        'done': 0,
+        'notifId': 903,
+        'createdAt': now.millisecondsSinceEpoch,
+      });
+
+      await ReminderReconciler.rebuild(db);
+
+      final alarms = calls.where((c) => c.method == 'zonedSchedule').toList();
+      expect(alarms, hasLength(1));
+      expect(alarms.single.arguments['title'], 'Task reminder: Submit project');
+      expect(alarms.single.arguments['body'], 'Upload PDF');
+      expect(
+        DateTime.parse(alarms.single.arguments['scheduledDateTime'] as String),
+        future,
+      );
+
+      final cancelled = calls
+          .where((c) => c.method == 'cancel')
+          .map((c) => c.arguments['id']);
+      expect(cancelled, containsAll([901, 902, 903]));
+
+      final rows = await db.query('task_reminder');
+      final byId = {for (final r in rows) r['id'] as String: r};
+      expect(byId['t_active']!['notifId'], isNotNull);
+      expect(byId['t_done']!['notifId'], isNull);
+      expect(byId['t_past']!['notifId'], isNull);
+    },
+  );
 }

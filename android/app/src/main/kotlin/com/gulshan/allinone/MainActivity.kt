@@ -22,8 +22,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 // FlutterFragmentActivity (not FlutterActivity) is required so androidx
-// BiometricPrompt has a FragmentActivity host, both for local_auth and our
-// BiometricKey channel.
+// BiometricPrompt has a FragmentActivity host for our BiometricKey channel.
 class MainActivity : FlutterFragmentActivity() {
     private var featureShortcutChannel: MethodChannel? = null
     private var pendingFeatureIntent: String? = null
@@ -83,6 +82,19 @@ class MainActivity : FlutterFragmentActivity() {
                     val featureId = pendingFeatureIntent
                     pendingFeatureIntent = null
                     result.success(featureId)
+                }
+                "disableUnavailableFeatureShortcuts" -> {
+                    val featureIds = call.argument<List<String>>("featureIds")
+                    if (featureIds.isNullOrEmpty()) {
+                        result.error("bad_args", "Available featureIds are required", null)
+                    } else {
+                        try {
+                            disableUnavailableFeatureShortcuts(featureIds.toSet())
+                            result.success(null)
+                        } catch (error: Exception) {
+                            result.error("shortcut_cleanup", error.message, null)
+                        }
+                    }
                 }
                 "createPinnedFeatureShortcut" -> {
                     val featureId = call.argument<String>("featureId")
@@ -154,6 +166,25 @@ class MainActivity : FlutterFragmentActivity() {
             findWebView(view.getChildAt(index))?.let { return it }
         }
         return null
+    }
+
+    /** Pinned icons belong to the launcher; disable retired tools on upgrade. */
+    private fun disableUnavailableFeatureShortcuts(featureIds: Set<String>) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return
+        val manager = getSystemService(ShortcutManager::class.java) ?: return
+        val unavailableIds = (manager.pinnedShortcuts + manager.dynamicShortcuts)
+            .filter { shortcut ->
+                shortcut.isEnabled && shortcut.id.startsWith("feature_") &&
+                    shortcut.id.removePrefix("feature_") !in featureIds
+            }
+            .map { it.id }
+            .distinct()
+        if (unavailableIds.isNotEmpty()) {
+            manager.disableShortcuts(
+                unavailableIds,
+                "This tool has been removed from CampusVault.",
+            )
+        }
     }
 
     private fun createPinnedFeatureShortcut(

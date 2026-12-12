@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -24,9 +25,17 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
     'com.gulshan.allinone/result_pdf',
   );
   late final WebViewController _controller;
+  Timer? _extractTimer;
   int _progress = 0;
   bool _busy = false;
   bool _cached = false; // prevents duplicate submissions per WebView session
+  bool _submittedToCache = false;
+
+  @override
+  void dispose() {
+    _extractTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -35,28 +44,35 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..addJavaScriptChannel(
         'ResultExtractor',
-        onMessageReceived: (message) {
+        onMessageReceived: (message) async {
           try {
-            print('🟢 [ResultExtractor] Received JS message!');
             final data = jsonDecode(message.message) as Map<String, dynamic>;
             data['rollNo'] = widget.rollNumber;
-            print('🟢 [ResultExtractor] Data parsed successfully. Sending to backend...');
-            setState(() => _cached = true); // stop future re-submissions
-            ResultApiService.submitToCache(data);
+            if (mounted) setState(() => _cached = true);
+            final ok = await ResultApiService.submitToCache(data);
+            if (ok && mounted) {
+              _submittedToCache = true;
+            }
           } catch (e) {
-            print('🔴 [ResultExtractor] Error decoding message: $e');
+            debugPrint('ResultExtractor decode error: $e');
           }
         },
-
       )
       ..setNavigationDelegate(
         NavigationDelegate(
-          onProgress: (progress) => setState(() => _progress = progress),
+          onProgress: (progress) {
+            if (mounted) setState(() => _progress = progress);
+          },
           onPageFinished: (_) async {
             if (_cached) return; // already submitted this session
             await _chooseYearLink();
             // Give the page a moment to render the result table after form submission
-            Future.delayed(const Duration(milliseconds: 1500), _extractAndCache);
+            _extractTimer?.cancel();
+            _extractTimer = Timer(const Duration(milliseconds: 1500), () {
+              if (mounted && !_cached) {
+                unawaited(_extractAndCache());
+              }
+            });
           },
         ),
       )
@@ -64,13 +80,13 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
   }
 
   Future<void> _chooseYearLink() async {
-    final year = widget.year;
-    final roll = widget.rollNumber;
+    final yearJs = jsonEncode(widget.year);
+    final rollJs = jsonEncode(widget.rollNumber);
     // The official portal renders these as links. Clicking the matching link
     // first lets the portal display the correct result form for this batch.
     await _controller.runJavaScript('''
       (() => {
-        const wanted = 'start from $year'.toLowerCase();
+        const wanted = ('start from ' + $yearJs).toLowerCase();
         const link = [...document.querySelectorAll('a')].find(a =>
           a.innerText.toLowerCase().replace(/\\s+/g, ' ').includes(wanted));
         if (link && !link.dataset.allInOneSelected) {
@@ -82,7 +98,7 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
         const field = fields.find(input =>
           /roll|registration|enrol/i.test(input.name + ' ' + input.id + ' ' + input.placeholder));
         if (field && !field.value) {
-          field.value = '$roll';
+          field.value = $rollJs;
           field.dispatchEvent(new Event('input', {bubbles: true}));
           field.dispatchEvent(new Event('change', {bubbles: true}));
           const form = field.form || field.closest('form');
@@ -330,24 +346,44 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text('${widget.year} batch result'),
-      actions: [
-        IconButton(
-          tooltip: 'Download as PDF',
-          onPressed: _busy ? null : _saveAsPdf,
-          icon: _busy
-              ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-              : const Icon(Icons.picture_as_pdf_outlined),
-        ),
-      ],
-    ),
-    body: Column(
-      children: [
-        if (_progress < 100) LinearProgressIndicator(value: _progress / 100),
-        Expanded(child: WebViewWidget(controller: _controller)),
-      ],
+  Widget build(BuildContext context) => PopScope(
+    canPop: false,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) {
+        Navigator.of(context).pop(_submittedToCache);
+      }
+    },
+    child: Scaffold(
+      appBar: AppBar(
+        title: Text('${widget.year} batch result'),
+        actions: [
+          IconButton(
+            tooltip: 'Reload & re-scan page',
+            onPressed: () {
+              setState(() => _cached = false);
+              _controller.reload();
+            },
+            icon: const Icon(Icons.refresh),
+          ),
+          IconButton(
+            tooltip: 'Download as PDF',
+            onPressed: _busy ? null : _saveAsPdf,
+            icon: _busy
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.picture_as_pdf_outlined),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          if (_progress < 100) LinearProgressIndicator(value: _progress / 100),
+          Expanded(child: WebViewWidget(controller: _controller)),
+        ],
+      ),
     ),
   );
 }

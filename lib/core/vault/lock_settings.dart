@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../db/app_database.dart';
 
 /// Per-space idle auto-lock preference, stored (encrypted) in the space's
@@ -15,13 +17,22 @@ class LockSettings {
   /// Selectable idle timeouts (minutes). `0` disables the idle timer.
   static const List<int> choices = [0, 1, 5, 15, 30];
 
+  /// Incremented whenever the active space's idle timeout preference changes.
+  static final ValueNotifier<int> changes = ValueNotifier<int>(0);
+
   static Future<int> idleMinutes() async {
     final v = await AppDatabase.instance.getPref(idleMinutesKey);
-    return int.tryParse(v ?? '') ?? defaultIdleMinutes;
+    final parsed = int.tryParse(v ?? '');
+    if (parsed == null || !choices.contains(parsed)) {
+      return defaultIdleMinutes;
+    }
+    return parsed;
   }
 
-  static Future<void> setIdleMinutes(int minutes) =>
-      AppDatabase.instance.setPref(idleMinutesKey, '$minutes');
+  static Future<void> setIdleMinutes(int minutes) async {
+    await AppDatabase.instance.setPref(idleMinutesKey, '$minutes');
+    changes.value++;
+  }
 
   /// Human label for a timeout value.
   static String label(int minutes) =>

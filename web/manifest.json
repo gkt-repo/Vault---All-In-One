@@ -5,7 +5,7 @@
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "CampusVault — your student life companion with encrypted vault, attendance, CGPA tracker, and 30+ utilities.",
+    "description": "CampusVault — your student life companion with encrypted vault, attendance, and essential everyday utilities.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

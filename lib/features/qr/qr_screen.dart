@@ -10,6 +10,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../../core/db/dao.dart';
 import '../../core/utils/format.dart';
 import '../../core/utils/ids.dart';
+import '../../core/vault/picker_guard.dart';
 
 class QrItem {
   final String id;
@@ -129,12 +130,12 @@ class _ScanTabState extends State<_ScanTab> with WidgetsBindingObserver {
             onDetect: (capture) async {
               if (_handled) return;
               final code = capture.barcodes.firstOrNull?.rawValue;
-              if (code == null) return;
+              if (code == null || code.isEmpty) return;
               _handled = true;
-              setState(() => _result = code);
+              if (mounted) setState(() => _result = code);
               await _saveQr(QrItem(data: code, kind: 'scanned'));
               await Future.delayed(const Duration(seconds: 2));
-              _handled = false;
+              if (mounted) _handled = false;
             },
             errorBuilder: (context, error) => Center(
               child: Padding(
@@ -213,23 +214,30 @@ class _GenerateTabState extends State<_GenerateTab> {
   void _build() {
     switch (_mode) {
       case 'wifi':
-        _data =
-            'WIFI:T:WPA;S:${_escapeQr(_ssid.text)};P:${_escapeQr(_pass.text)};;';
+        final ssid = _ssid.text.trim();
+        _data = ssid.isEmpty
+            ? ''
+            : 'WIFI:T:WPA;S:${_escapeQr(ssid)};P:${_escapeQr(_pass.text)};;';
         break;
       case 'contact':
-        _data =
-            'MECARD:N:${_escapeQr(_name.text)};TEL:${_escapeQr(_phone.text)};;';
+        final name = _name.text.trim();
+        final phone = _phone.text.trim();
+        _data = (name.isEmpty && phone.isEmpty)
+            ? ''
+            : 'MECARD:N:${_escapeQr(name)};TEL:${_escapeQr(phone)};;';
         break;
       default:
-        _data = _text.text;
+        _data = _text.text.trim();
     }
     setState(() {});
   }
 
   Future<void> _pickLogo() async {
-    final image = await ImagePicker().pickImage(
-      source: ImageSource.gallery,
-      imageQuality: 85,
+    final image = await PickerGuard.run(
+      () => ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 85,
+      ),
     );
     if (!mounted || image == null) return;
     setState(() => _logo = image);

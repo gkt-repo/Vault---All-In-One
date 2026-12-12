@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:pdf_manipulator/pdf_manipulator.dart';
 
@@ -9,13 +11,16 @@ Future<T?> runPdfTask<T>(
   Future<T> Function() action, {
   String message = 'Working…',
 }) async {
+  if (!context.mounted) return null;
   final messenger = ScaffoldMessenger.of(context);
   final navigator = Navigator.of(context, rootNavigator: true);
-  showDialog<void>(
+  final route = DialogRoute<void>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => _BusyDialog(message: message),
+    builder: (_) =>
+        PopScope(canPop: false, child: _BusyDialog(message: message)),
   );
+  navigator.push(route);
   T? result;
   String? error;
   try {
@@ -28,13 +33,21 @@ Future<T?> runPdfTask<T>(
     error = 'This file is not a valid PDF.';
   } on PdfError catch (e) {
     error = e.message;
+  } on ArgumentError catch (e) {
+    error = e.message?.toString() ?? 'Check your selection and try again.';
+  } on FileSystemException {
+    error =
+        'Could not read or save the file. Check storage space and pick the file again.';
   } catch (e) {
     error = 'Something went wrong: $e';
   } finally {
-    if (navigator.canPop()) navigator.pop();
+    // Remove this task's route only; another route may have been pushed above it.
+    if (route.isActive && navigator.mounted) navigator.removeRoute(route);
   }
   if (error != null) {
-    messenger.showSnackBar(SnackBar(content: Text(error)));
+    if (context.mounted && messenger.mounted) {
+      messenger.showSnackBar(SnackBar(content: Text(error)));
+    }
     return null;
   }
   return result;

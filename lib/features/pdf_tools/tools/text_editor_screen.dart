@@ -15,18 +15,9 @@ import '../widgets/pdf_result.dart';
 // Enums & Models
 // ---------------------------------------------------------------------------
 
-enum EditorMode {
-  selectText,
-  addText,
-  paintBrush,
-  eyedropper,
-}
+enum EditorMode { selectText, addText, paintBrush, eyedropper }
 
-enum BrushShape {
-  circle,
-  square,
-  rectangleBox,
-}
+enum BrushShape { circle, square, rectangleBox }
 
 class DrawingStroke {
   DrawingStroke({
@@ -71,6 +62,43 @@ class AddedTextElement {
   bool isItalic;
   double opacity;
 }
+
+class _EditorSnapshot {
+  _EditorSnapshot(
+    this.file,
+    this.strokes,
+    this.texts,
+    this.replacements,
+    this.pageIndex,
+  );
+  final File? file;
+  final Map<int, List<DrawingStroke>> strokes;
+  final Map<int, List<AddedTextElement>> texts;
+  final Map<String, AddedTextElement> replacements;
+  final int pageIndex;
+}
+
+DrawingStroke _copyStroke(DrawingStroke s) => DrawingStroke(
+  points: List.of(s.points),
+  color: s.color,
+  strokeWidth: s.strokeWidth,
+  shape: s.shape,
+  zoomScale: s.zoomScale,
+  rectBox: s.rectBox,
+);
+
+AddedTextElement _copyText(AddedTextElement e) => AddedTextElement(
+  id: e.id,
+  text: e.text,
+  position: e.position,
+  fontSize: e.fontSize,
+  color: e.color,
+  bgColor: e.bgColor,
+  fontFamily: e.fontFamily,
+  isBold: e.isBold,
+  isItalic: e.isItalic,
+  opacity: e.opacity,
+);
 
 // ---------------------------------------------------------------------------
 // Main Widget
@@ -121,10 +149,10 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
   // Per-page active drawing strokes & text elements
   final Map<int, List<DrawingStroke>> _pageStrokes = {};
   final Map<int, List<AddedTextElement>> _pageTextElements = {};
+  final Map<String, AddedTextElement> _replacements = {};
 
-  // Per-page Redo Stacks
-  final Map<int, List<DrawingStroke>> _pageRedoStrokes = {};
-  final Map<int, List<AddedTextElement>> _pageRedoTextElements = {};
+  final List<_EditorSnapshot> _undo = [];
+  final List<_EditorSnapshot> _redo = [];
 
   // Current drawing stroke in progress
   DrawingStroke? _currentStroke;
@@ -148,7 +176,29 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _transformationController.addListener(_onTransform);
+  }
+
+  void _onTransform() {
+    if (mounted) setState(() {});
+  }
+
+  void _resetGesture() {
+    _activePointers.clear();
+    _resetCurrentStroke();
+  }
+
+  void _resetCurrentStroke() {
+    _currentStroke = null;
+    _rectStartPoint = null;
+    _rectEndPoint = null;
+  }
+
+  @override
   void dispose() {
+    _transformationController.removeListener(_onTransform);
     _transformationController.dispose();
     super.dispose();
   }
@@ -158,15 +208,20 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
   // ---------------------------------------------------------------------------
 
   Future<void> _pick() async {
-    final file = await PdfService.instance.pickPdf();
+    final file = await runPdfTask(
+      context,
+      PdfService.instance.pickPdf,
+      message: 'Selecting PDF…',
+    );
     if (file == null || !mounted) return;
     final pages = await runPdfTask(
       context,
       () => PdfService.instance.pageInfos(file),
       message: 'Opening…',
     );
-    if (pages == null || !mounted) return;
+    if (pages == null || pages.isEmpty || !mounted) return;
     setState(() {
+      _resetGesture();
       _file = file;
       _fileGen++;
       _sourceName = p.basename(file.path);
@@ -178,8 +233,9 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
       _failed.clear();
       _pageStrokes.clear();
       _pageTextElements.clear();
-      _pageRedoStrokes.clear();
-      _pageRedoTextElements.clear();
+      _replacements.clear();
+      _undo.clear();
+      _redo.clear();
       _selectedTextId = null;
       _transformationController.value = Matrix4.identity();
     });
@@ -203,13 +259,24 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
         else
           Future.value(),
         if (needLines)
-          PdfService.instance.detectPageLines(file, index)
+          PdfService.instance
+              .detectPageLines(file, index)
+              .catchError((Object _) => <SearchResult>[])
         else
           Future.value(),
       ]);
       if (!mounted || gen != _fileGen) return;
       setState(() {
-        if (needImage) _images[index] = results[0] as Uint8List;
+        if (needImage) {
+          _images[index] = results[0] as Uint8List;
+          while (_images.length > 8) {
+            final oldest = _images.keys.firstWhere(
+              (key) => key != _pageIndex && key != index,
+              orElse: () => _images.keys.first,
+            );
+            _images.remove(oldest);
+          }
+        }
         if (needLines) _lines[index] = results[1] as List<SearchResult>;
         _failed.remove(index);
       });
@@ -228,7 +295,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
     setState(() {
       final matrix = _transformationController.value.clone();
       // ignore: deprecated_member_use
-      matrix.scale(1.3, 1.3);
+      matrix.scale((5 / matrix.getMaxScaleOnAxis()).clamp(1.0, 1.3));
       _transformationController.value = matrix;
     });
   }
@@ -237,7 +304,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
     setState(() {
       final matrix = _transformationController.value.clone();
       // ignore: deprecated_member_use
-      matrix.scale(0.77, 0.77);
+      matrix.scale((1 / matrix.getMaxScaleOnAxis()).clamp(0.77, 1.0));
       _transformationController.value = matrix;
     });
   }
@@ -252,49 +319,85 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
   // Undo & Redo & Clear Controls
   // ---------------------------------------------------------------------------
 
-  void _clearRedoStack() {
-    _pageRedoStrokes[_pageIndex]?.clear();
-    _pageRedoTextElements[_pageIndex]?.clear();
+  _EditorSnapshot _snapshot() => _EditorSnapshot(
+    _file,
+    {
+      for (final e in _pageStrokes.entries)
+        e.key: e.value.map(_copyStroke).toList(),
+    },
+    {
+      for (final e in _pageTextElements.entries)
+        e.key: e.value.map(_copyText).toList(),
+    },
+    {for (final e in _replacements.entries) e.key: _copyText(e.value)},
+    _pageIndex,
+  );
+
+  void _recordEdit() {
+    _undo.add(_snapshot());
+    if (_undo.length > 40) _undo.removeAt(0);
+    _redo.clear();
+  }
+
+  void _restore(_EditorSnapshot snapshot) {
+    final fileChanged = _file?.path != snapshot.file?.path;
+    setState(() {
+      _resetGesture();
+      _file = snapshot.file;
+      _pageIndex = snapshot.pageIndex;
+      _transformationController.value = Matrix4.identity();
+      _pageStrokes
+        ..clear()
+        ..addAll({
+          for (final e in snapshot.strokes.entries)
+            e.key: e.value.map(_copyStroke).toList(),
+        });
+      _pageTextElements
+        ..clear()
+        ..addAll({
+          for (final e in snapshot.texts.entries)
+            e.key: e.value.map(_copyText).toList(),
+        });
+      _replacements
+        ..clear()
+        ..addAll({
+          for (final e in snapshot.replacements.entries)
+            e.key: _copyText(e.value),
+        });
+      _selectedTextId = null;
+      if (fileChanged) {
+        _fileGen++;
+        _images.clear();
+        _lines.clear();
+        _loading.clear();
+        _failed.clear();
+      }
+    });
+    _loadPage(_pageIndex);
   }
 
   void _undoLastEdit() {
-    final strokes = _pageStrokes[_pageIndex];
-    final texts = _pageTextElements[_pageIndex];
-
-    setState(() {
-      if (texts != null && texts.isNotEmpty) {
-        final undoneText = texts.removeLast();
-        _pageRedoTextElements.putIfAbsent(_pageIndex, () => []).add(undoneText);
-        _selectedTextId = null;
-      } else if (strokes != null && strokes.isNotEmpty) {
-        final undoneStroke = strokes.removeLast();
-        _pageRedoStrokes.putIfAbsent(_pageIndex, () => []).add(undoneStroke);
-      }
-    });
+    if (_isSaving || _undo.isEmpty) return;
+    _redo.add(_snapshot());
+    _restore(_undo.removeLast());
   }
 
   void _redoLastEdit() {
-    final redoStrokes = _pageRedoStrokes[_pageIndex];
-    final redoTexts = _pageRedoTextElements[_pageIndex];
-
-    setState(() {
-      if (redoTexts != null && redoTexts.isNotEmpty) {
-        final textToRedo = redoTexts.removeLast();
-        _pageTextElements.putIfAbsent(_pageIndex, () => []).add(textToRedo);
-        _selectedTextId = textToRedo.id;
-      } else if (redoStrokes != null && redoStrokes.isNotEmpty) {
-        final strokeToRedo = redoStrokes.removeLast();
-        _pageStrokes.putIfAbsent(_pageIndex, () => []).add(strokeToRedo);
-      }
-    });
+    if (_isSaving || _redo.isEmpty) return;
+    _undo.add(_snapshot());
+    _restore(_redo.removeLast());
   }
 
   void _clearPageEdits() {
+    if ((_pageStrokes[_pageIndex]?.isEmpty ?? true) &&
+        (_pageTextElements[_pageIndex]?.isEmpty ?? true)) {
+      return;
+    }
+    _recordEdit();
     setState(() {
+      _resetGesture();
       _pageStrokes[_pageIndex]?.clear();
       _pageTextElements[_pageIndex]?.clear();
-      _pageRedoStrokes[_pageIndex]?.clear();
-      _pageRedoTextElements[_pageIndex]?.clear();
       _selectedTextId = null;
     });
   }
@@ -304,16 +407,26 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
   // ---------------------------------------------------------------------------
 
   Future<void> _handleEyedropperTap(Offset localPos, Size containerSize) async {
-    final png = _images[_pageIndex];
+    final generation = _fileGen;
+    final pageIndex = _pageIndex;
+    final png = _images[pageIndex];
     if (png == null) return;
-    final color =
-        await PdfService.sampleColorAtPoint(png, localPos, containerSize);
-    if (!mounted) return;
+    final color = await PdfService.sampleColorAtPoint(
+      png,
+      localPos,
+      containerSize,
+    );
+    if (!mounted || generation != _fileGen || pageIndex != _pageIndex) return;
     setState(() {
       _selectedColor = color;
       _textColor = color;
     });
-    final hex = color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase();
+    final hex = color
+        .toARGB32()
+        .toRadixString(16)
+        .padLeft(8, '0')
+        .substring(2)
+        .toUpperCase();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Row(
@@ -337,13 +450,23 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
     );
   }
 
+  String _replacementKey(SearchResult match) =>
+      '${match.page}:${match.rect.x}:${match.rect.y}:${match.rect.width}:${match.rect.height}';
+
   Future<void> _editExistingLine(SearchResult match) async {
+    if (_isSaving) return;
+    final generation = _fileGen;
+    final existing = _replacements[_replacementKey(match)];
     final png = _images[match.page];
     final info = _pages?[match.page];
 
-    if (png != null && info != null) {
-      final props = await PdfService.detectFontProperties(png, match.rect, info);
-      if (mounted) {
+    if (existing == null && png != null && info != null) {
+      final props = await PdfService.detectFontProperties(
+        png,
+        match.rect,
+        info,
+      );
+      if (mounted && generation == _fileGen && match.page == _pageIndex) {
         setState(() {
           _textBgColor = props.bg;
           _textColor = props.fg;
@@ -353,15 +476,35 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
       }
     }
 
-    if (!mounted) return;
+    if (!mounted || generation != _fileGen || match.page != _pageIndex) return;
     _showTextEditDialog(
-      initialText: match.text,
+      initialText: existing?.text ?? match.text,
+      element: existing,
       initialOpacity: 1.0,
       title: 'Edit Text',
-      onSave: (newText, font, size, isBold, isItalic, opacity, fgColor, bgColor) async {
-        if (newText.isEmpty || newText == match.text) return;
-        await _applyTextReplacement(match, newText, fgColor, bgColor);
-      },
+      onSave:
+          (
+            newText,
+            font,
+            size,
+            isBold,
+            isItalic,
+            opacity,
+            fgColor,
+            bgColor,
+          ) async {
+            await _applyTextReplacement(
+              match,
+              newText,
+              fgColor,
+              bgColor,
+              font: font,
+              size: size,
+              isBold: isBold,
+              isItalic: isItalic,
+              opacity: opacity,
+            );
+          },
     );
   }
 
@@ -376,27 +519,28 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
       initialText: '',
       initialOpacity: _selectedOpacity,
       title: 'Add New Text',
-      onSave: (newText, font, size, isBold, isItalic, opacity, fgColor, bgColor) {
-        if (newText.trim().isEmpty) return;
-        final newId = DateTime.now().microsecondsSinceEpoch.toString();
-        final newElem = AddedTextElement(
-          id: newId,
-          text: newText,
-          position: Offset(fracX, fracY),
-          fontSize: size,
-          color: fgColor,
-          bgColor: bgColor,
-          fontFamily: font,
-          isBold: isBold,
-          isItalic: isItalic,
-          opacity: opacity,
-        );
-        setState(() {
-          _clearRedoStack();
-          _pageTextElements.putIfAbsent(_pageIndex, () => []).add(newElem);
-          _selectedTextId = newId;
-        });
-      },
+      onSave:
+          (newText, font, size, isBold, isItalic, opacity, fgColor, bgColor) {
+            if (newText.trim().isEmpty) return;
+            final newId = DateTime.now().microsecondsSinceEpoch.toString();
+            final newElem = AddedTextElement(
+              id: newId,
+              text: newText,
+              position: Offset(fracX, fracY),
+              fontSize: size,
+              color: fgColor,
+              bgColor: bgColor,
+              fontFamily: font,
+              isBold: isBold,
+              isItalic: isItalic,
+              opacity: opacity,
+            );
+            setState(() {
+              _recordEdit();
+              _pageTextElements.putIfAbsent(_pageIndex, () => []).add(newElem);
+              _selectedTextId = newId;
+            });
+          },
     );
   }
 
@@ -407,6 +551,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
   void _showTextEditDialog({
     required String initialText,
     double initialOpacity = 1.0,
+    AddedTextElement? element,
     required String title,
     required Function(
       String text,
@@ -417,164 +562,206 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
       double opacity,
       Color fgColor,
       Color bgColor,
-    ) onSave,
+    )
+    onSave,
   }) {
-    final controller = TextEditingController(text: initialText);
-    String font = _selectedFontFamily;
-    double size = _selectedFontSize;
-    bool bold = _selectedIsBold;
-    bool italic = _selectedIsItalic;
-    double opacity = initialOpacity;
-    Color fg = _textColor;
-    Color bg = _textBgColor;
+    String font = element?.fontFamily ?? _selectedFontFamily;
+    double size = element?.fontSize ?? _selectedFontSize;
+    bool bold = element?.isBold ?? _selectedIsBold;
+    bool italic = element?.isItalic ?? _selectedIsItalic;
+    double opacity = element?.opacity ?? initialOpacity;
+    Color fg = element?.color ?? _textColor;
+    Color bg = element?.bgColor ?? _textBgColor;
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setModalState) => Padding(
-          padding: EdgeInsets.only(
-            left: 16,
-            right: 16,
-            bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(title, style: Theme.of(ctx).textTheme.titleMedium),
-              const SizedBox(height: 12),
-              TextField(
-                controller: controller,
-                autofocus: true,
-                maxLines: 3,
-                minLines: 1,
-                style: TextStyle(
-                  fontFamily: font,
-                  fontSize: size.clamp(4.0, 36.0),
-                  fontWeight: bold ? FontWeight.bold : FontWeight.normal,
-                  fontStyle: italic ? FontStyle.italic : FontStyle.normal,
-                  color: fg.withValues(alpha: opacity),
-                ),
-                decoration: InputDecoration(
-                  border: const OutlineInputBorder(),
-                  filled: bg != Colors.transparent,
-                  fillColor: bg.withValues(alpha: opacity),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
+      builder: (ctx) => _TextEditSheet(
+        initialText: initialText,
+        builder: (ctx, controller) => StatefulBuilder(
+          builder: (context, setModalState) => Padding(
+            padding: EdgeInsets.only(
+              left: 16,
+              right: 16,
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: font,
-                      decoration: const InputDecoration(
-                        labelText: 'Font',
-                        contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      ),
-                      items: const [
-                        DropdownMenuItem(value: 'Roboto', child: Text('Sans-Serif (Roboto)')),
-                        DropdownMenuItem(value: 'serif', child: Text('Serif')),
-                        DropdownMenuItem(value: 'monospace', child: Text('Monospace')),
-                      ],
-                      onChanged: (val) {
-                        if (val != null) {
-                          setModalState(() => font = val);
-                          setState(() => _selectedFontFamily = val);
-                        }
-                      },
+                  Text(title, style: Theme.of(ctx).textTheme.titleMedium),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: controller,
+                    autofocus: true,
+                    maxLines: 3,
+                    minLines: 1,
+                    style: TextStyle(
+                      fontFamily: font,
+                      fontSize: size.clamp(4.0, 36.0),
+                      fontWeight: bold ? FontWeight.bold : FontWeight.normal,
+                      fontStyle: italic ? FontStyle.italic : FontStyle.normal,
+                      color: fg.withValues(alpha: fg.a * opacity),
+                    ),
+                    decoration: InputDecoration(
+                      border: const OutlineInputBorder(),
+                      filled: bg != Colors.transparent,
+                      fillColor: bg.withValues(alpha: bg.a * opacity),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 110,
-                    child: Row(
-                      children: [
-                        const Text('Size: '),
-                        Expanded(
-                          child: TextFormField(
-                            initialValue: size.round().toString(),
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(isDense: true),
-                            onChanged: (val) {
-                              final parsed = double.tryParse(val);
-                              if (parsed != null && parsed > 1) {
-                                setModalState(() => size = parsed);
-                              }
-                            },
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          isExpanded: true,
+                          initialValue: font,
+                          decoration: const InputDecoration(
+                            labelText: 'Font',
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
                           ),
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'Roboto',
+                              child: Text(
+                                'Sans-Serif (Roboto)',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            DropdownMenuItem(
+                              value: 'serif',
+                              child: Text('Serif'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'monospace',
+                              child: Text('Monospace'),
+                            ),
+                          ],
+                          onChanged: (val) {
+                            if (val != null) {
+                              setModalState(() => font = val);
+                            }
+                          },
                         ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 110,
+                        child: Row(
+                          children: [
+                            const Text('Size: '),
+                            Expanded(
+                              child: TextFormField(
+                                initialValue: size.round().toString(),
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  isDense: true,
+                                ),
+                                onChanged: (val) {
+                                  final parsed = double.tryParse(val);
+                                  if (parsed != null &&
+                                      parsed.isFinite &&
+                                      parsed >= 2 &&
+                                      parsed <= 120) {
+                                    setModalState(() => size = parsed);
+                                  }
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              const SizedBox(height: 8),
+                  const SizedBox(height: 8),
 
-              // Fade / Opacity Slider (2% to 100%)
-              Row(
-                children: [
-                  const Icon(Icons.opacity, size: 18),
-                  const SizedBox(width: 6),
-                  Text('Fade: ${(opacity * 100).round()}%',
-                      style: const TextStyle(fontWeight: FontWeight.bold)),
-                  Expanded(
-                    child: Slider(
-                      value: opacity.clamp(0.02, 1.0),
-                      min: 0.02,
-                      max: 1.0,
-                      divisions: 49,
-                      label: '${(opacity * 100).round()}%',
-                      onChanged: (val) {
-                        setModalState(() => opacity = val);
-                        setState(() => _selectedOpacity = val);
-                      },
-                    ),
+                  // Fade / Opacity Slider (2% to 100%)
+                  Row(
+                    children: [
+                      const Icon(Icons.opacity, size: 18),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Fade: ${(opacity * 100).round()}%',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      Expanded(
+                        child: Slider(
+                          value: opacity.clamp(0.02, 1.0),
+                          min: 0.02,
+                          max: 1.0,
+                          divisions: 49,
+                          label: '${(opacity * 100).round()}%',
+                          onChanged: (val) {
+                            setModalState(() => opacity = val);
+                          },
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
 
-              const SizedBox(height: 4),
-              Row(
-                children: [
-                  FilterChip(
-                    label: const Text('Bold'),
-                    selected: bold,
-                    onSelected: (val) => setModalState(() => bold = val),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      FilterChip(
+                        label: const Text('Bold'),
+                        selected: bold,
+                        onSelected: (val) => setModalState(() => bold = val),
+                      ),
+                      const SizedBox(width: 8),
+                      FilterChip(
+                        label: const Text('Italic'),
+                        selected: italic,
+                        onSelected: (val) {
+                          setModalState(() => italic = val);
+                        },
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        icon: Icon(Icons.format_color_text, color: fg),
+                        tooltip: 'Text Color',
+                        onPressed: () => _pickColorDialog(
+                          (c) => setModalState(() => fg = c),
+                        ),
+                      ),
+                      IconButton(
+                        icon: Icon(
+                          Icons.format_color_fill,
+                          color: bg == Colors.transparent ? Colors.grey : bg,
+                        ),
+                        tooltip: 'Background Fill',
+                        onPressed: () => _pickColorDialog(
+                          (c) => setModalState(() => bg = c),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  FilterChip(
-                    label: const Text('Italic'),
-                    selected: italic,
-                    onSelected: (val) {
-                      setModalState(() => italic = val);
-                      setState(() => _selectedIsItalic = val);
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: () {
+                      final text = controller.text;
+                      setState(() {
+                        _selectedFontFamily = font;
+                        _selectedFontSize = size;
+                        _selectedIsBold = bold;
+                        _selectedIsItalic = italic;
+                        _selectedOpacity = opacity;
+                        _textColor = fg;
+                        _textBgColor = bg;
+                      });
+                      Navigator.pop(ctx);
+                      onSave(text, font, size, bold, italic, opacity, fg, bg);
                     },
-                  ),
-                  const Spacer(),
-                  IconButton(
-                    icon: Icon(Icons.format_color_text, color: fg),
-                    tooltip: 'Text Color',
-                    onPressed: () => _pickColorDialog((c) => setModalState(() => fg = c)),
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.format_color_fill,
-                        color: bg == Colors.transparent ? Colors.grey : bg),
-                    tooltip: 'Background Fill',
-                    onPressed: () => _pickColorDialog((c) => setModalState(() => bg = c)),
+                    child: const Text('Apply Text'),
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-              FilledButton(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  onSave(controller.text, font, size, bold, italic, opacity, fg, bg);
-                },
-                child: const Text('Apply Text'),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -635,27 +822,56 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
     SearchResult match,
     String newText,
     Color fg,
-    Color bg,
-  ) async {
+    Color bg, {
+    required String font,
+    required double size,
+    required bool isBold,
+    required bool isItalic,
+    required double opacity,
+  }) async {
     final file = _file;
-    if (file == null) return;
+    if (file == null || _isSaving) return;
     setState(() => _isSaving = true);
     try {
-      final out = await PdfService.instance
-          .replaceTextMatches(file, [match], newText);
+      final out = await PdfService.instance.replaceTextMatches(
+        file,
+        [match],
+        newText,
+        fontFamily: font,
+        fontSize: size,
+        isBold: isBold,
+        isItalic: isItalic,
+        opacity: opacity,
+        foreground: fg,
+        background: bg,
+      );
       if (!mounted) return;
       setState(() {
+        _recordEdit();
         _file = out;
+        _replacements[_replacementKey(match)] = AddedTextElement(
+          id: _replacementKey(match),
+          text: newText,
+          position: Offset.zero,
+          fontSize: size,
+          color: fg,
+          bgColor: bg,
+          fontFamily: font,
+          isBold: isBold,
+          isItalic: isItalic,
+          opacity: opacity,
+        );
         _fileGen++;
+        _loading.clear();
         _images.remove(match.page);
         _lines.remove(match.page);
       });
       await _loadPage(match.page);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to save text: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Failed to save text: $e')));
       }
     } finally {
       if (mounted) setState(() => _isSaving = false);
@@ -678,30 +894,17 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
     final canvasH = (rawH * scale).ceil();
 
     final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, canvasW.toDouble(), canvasH.toDouble()));
+    final canvas = Canvas(
+      recorder,
+      Rect.fromLTWH(0, 0, canvasW.toDouble(), canvasH.toDouble()),
+    );
 
     final ew = info.effectiveWidth;
     final eh = info.effectiveHeight;
 
-    final rotation = info.rotation % 360;
     canvas.save();
-    if (rotation == 90) {
-      canvas.scale(scale);
-      canvas.translate(0, rawH);
-      canvas.rotate(-3.141592653589793 / 2);
-      canvas.scale(rawW / ew, rawH / eh);
-    } else if (rotation == 180) {
-      canvas.scale(scale);
-      canvas.translate(rawW, rawH);
-      canvas.rotate(3.141592653589793);
-    } else if (rotation == 270) {
-      canvas.scale(scale);
-      canvas.translate(rawW, 0);
-      canvas.rotate(3.141592653589793 / 2);
-      canvas.scale(rawH / ew, rawW / eh);
-    } else {
-      canvas.scale(scale);
-    }
+    canvas.scale(scale);
+    PdfService.transformUprightToRaw(canvas, rawW, rawH, info.rotation);
 
     // Draw strokes in upright coordinate space
     for (final stroke in strokes) {
@@ -726,16 +929,31 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
 
         if (stroke.points.length == 1) {
           final p = stroke.points.first;
-          canvas.drawCircle(
-            Offset(p.dx * ew, p.dy * eh),
-            effectiveWidth / 2,
-            Paint()..color = stroke.color,
-          );
+          final center = Offset(p.dx * ew, p.dy * eh);
+          if (stroke.shape == BrushShape.square) {
+            canvas.drawRect(
+              Rect.fromCenter(
+                center: center,
+                width: effectiveWidth,
+                height: effectiveWidth,
+              ),
+              Paint()..color = stroke.color,
+            );
+          } else {
+            canvas.drawCircle(
+              center,
+              effectiveWidth / 2,
+              Paint()..color = stroke.color,
+            );
+          }
         } else {
           for (var i = 0; i < stroke.points.length - 1; i++) {
             canvas.drawLine(
               Offset(stroke.points[i].dx * ew, stroke.points[i].dy * eh),
-              Offset(stroke.points[i + 1].dx * ew, stroke.points[i + 1].dy * eh),
+              Offset(
+                stroke.points[i + 1].dx * ew,
+                stroke.points[i + 1].dy * eh,
+              ),
               paint,
             );
           }
@@ -749,44 +967,41 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
       final startY = elem.position.dy * eh;
       final maxTextWidth = (ew - startX).clamp(20.0, ew);
 
-      final effectiveColor = elem.color.withValues(alpha: elem.color.a * elem.opacity);
-      final effectiveBgColor = elem.bgColor != Colors.transparent
-          ? elem.bgColor.withValues(alpha: elem.bgColor.a * elem.opacity)
-          : Colors.transparent;
-
       final tp = TextPainter(
         text: TextSpan(
           text: elem.text,
           style: TextStyle(
-            color: effectiveColor,
+            inherit: false,
+            color: elem.color,
             fontSize: elem.fontSize,
             fontFamily: elem.fontFamily,
             fontWeight: elem.isBold ? FontWeight.bold : FontWeight.normal,
             fontStyle: elem.isItalic ? FontStyle.italic : FontStyle.normal,
-            backgroundColor:
-                effectiveBgColor != Colors.transparent ? effectiveBgColor : null,
+            backgroundColor: elem.bgColor,
           ),
         ),
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: maxTextWidth);
 
+      canvas.saveLayer(
+        Rect.fromLTWH(startX, startY, maxTextWidth, tp.height),
+        Paint()..color = Colors.white.withValues(alpha: elem.opacity),
+      );
       tp.paint(canvas, Offset(startX, startY));
+      canvas.restore();
+      tp.dispose();
     }
 
     canvas.restore();
 
     final picture = recorder.endRecording();
     final img = await picture.toImage(canvasW, canvasH);
+    picture.dispose();
     final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
     img.dispose();
     final pngBytes = byteData!.buffer.asUint8List();
 
-    final fullRawRect = PdfRect(
-      x: 0,
-      y: 0,
-      width: rawW,
-      height: rawH,
-    );
+    final fullRawRect = PdfRect(x: 0, y: 0, width: rawW, height: rawH);
 
     return await PdfService.instance.stampImagePatch(
       inputPdf,
@@ -798,7 +1013,8 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
 
   Future<void> _burnAllCanvasEdits() async {
     final file = _file;
-    if (file == null) return;
+    if (file == null || _isSaving) return;
+    final pageIndex = _pageIndex;
 
     final strokes = _pageStrokes[_pageIndex] ?? [];
     final textElems = _pageTextElements[_pageIndex] ?? [];
@@ -811,15 +1027,16 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
 
     setState(() => _isSaving = true);
     try {
-      final out = await _burnPageEdits(file, _pageIndex);
+      final out = await _burnPageEdits(file, pageIndex);
       if (!mounted) return;
       setState(() {
+        _recordEdit();
         _file = out;
         _fileGen++;
-        _pageStrokes[_pageIndex]?.clear();
+        _loading.clear();
+        _pageStrokes[pageIndex]?.clear();
         _pageTextElements[_pageIndex]?.clear();
-        _pageRedoStrokes[_pageIndex]?.clear();
-        _pageRedoTextElements[_pageIndex]?.clear();
+
         _selectedTextId = null;
         _images.remove(_pageIndex);
       });
@@ -833,9 +1050,9 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to apply edits: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Failed to apply edits: $e')));
       }
     } finally {
       if (mounted) setState(() => _isSaving = false);
@@ -844,7 +1061,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
 
   Future<void> _export() async {
     var file = _file;
-    if (file == null) return;
+    if (file == null || _isSaving) return;
 
     // Auto-burn all pending edits across all pages before exporting/saving
     final pagesToBurn = <int>{};
@@ -863,12 +1080,13 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
         }
         if (!mounted) return;
         setState(() {
+          _recordEdit();
           _file = file;
           _fileGen++;
+          _loading.clear();
           _pageStrokes.clear();
           _pageTextElements.clear();
-          _pageRedoStrokes.clear();
-          _pageRedoTextElements.clear();
+
           _selectedTextId = null;
           _images.clear();
         });
@@ -900,9 +1118,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
     final hasPendingEdits =
         (_pageStrokes[_pageIndex]?.isNotEmpty ?? false) ||
         (_pageTextElements[_pageIndex]?.isNotEmpty ?? false);
-    final hasRedoEdits =
-        (_pageRedoStrokes[_pageIndex]?.isNotEmpty ?? false) ||
-        (_pageRedoTextElements[_pageIndex]?.isNotEmpty ?? false);
+    final hasRedoEdits = _redo.isNotEmpty;
 
     return Scaffold(
       appBar: AppBar(
@@ -923,18 +1139,18 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
           IconButton(
             icon: const Icon(Icons.undo),
             tooltip: 'Undo last edit',
-            onPressed: hasPendingEdits ? _undoLastEdit : null,
+            onPressed: !_isSaving && _undo.isNotEmpty ? _undoLastEdit : null,
           ),
           IconButton(
             icon: const Icon(Icons.redo),
             tooltip: 'Redo edit',
-            onPressed: hasRedoEdits ? _redoLastEdit : null,
+            onPressed: !_isSaving && hasRedoEdits ? _redoLastEdit : null,
           ),
           if (hasPendingEdits || hasRedoEdits)
             IconButton(
               icon: const Icon(Icons.clear_all),
               tooltip: 'Clear page edits',
-              onPressed: _clearPageEdits,
+              onPressed: _isSaving ? null : _clearPageEdits,
             ),
           IconButton(
             icon: Icon(
@@ -948,78 +1164,86 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
             IconButton(
               icon: const Icon(Icons.ios_share),
               tooltip: 'Export PDF',
-              onPressed: _export,
+              onPressed: _isSaving ? null : _export,
             ),
           if (_file != null)
             IconButton(
               icon: const Icon(Icons.folder_open),
               tooltip: 'Open PDF',
-              onPressed: _pick,
+              onPressed: _isSaving ? null : _pick,
             ),
         ],
       ),
       body: pages == null
           ? _buildEmptyState(scheme)
-          : Column(
-              children: [
-                if (_isSaving) const LinearProgressIndicator(minHeight: 3),
-                _buildModeSelectorBar(scheme),
-                Expanded(child: _buildPageCanvas()),
-                _buildBottomToolControls(scheme),
-                if (pages.length > 1) _buildPageNav(pages.length),
-              ],
+          : AbsorbPointer(
+              absorbing: _isSaving,
+              child: Column(
+                children: [
+                  if (_isSaving) const LinearProgressIndicator(minHeight: 3),
+                  _buildModeSelectorBar(scheme),
+                  Expanded(child: _buildPageCanvas()),
+                  _buildBottomToolControls(scheme),
+                  if (pages.length > 1) _buildPageNav(pages.length),
+                ],
+              ),
             ),
     );
   }
 
   Widget _buildEmptyState(ColorScheme scheme) => Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.edit_note_rounded,
-                size: 64, color: scheme.primary.withValues(alpha: 0.6)),
-            const SizedBox(height: 16),
-            Text('Pick a PDF to edit, paint, or add text',
-                style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _pick,
-              icon: const Icon(Icons.upload_file),
-              label: const Text('Pick PDF'),
-            ),
-          ],
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          Icons.edit_note_rounded,
+          size: 64,
+          color: scheme.primary.withValues(alpha: 0.6),
         ),
-      );
+        const SizedBox(height: 16),
+        Text(
+          'Pick a PDF to edit, paint, or add text',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          onPressed: _isSaving ? null : _pick,
+          icon: const Icon(Icons.upload_file),
+          label: const Text('Pick PDF'),
+        ),
+      ],
+    ),
+  );
 
   Widget _buildModeSelectorBar(ColorScheme scheme) => Container(
-        color: scheme.surfaceContainerHighest,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
-          children: [
-            _buildModeTab(
-              mode: EditorMode.selectText,
-              icon: Icons.touch_app,
-              label: 'Edit Text',
-            ),
-            _buildModeTab(
-              mode: EditorMode.paintBrush,
-              icon: Icons.brush,
-              label: 'Paint / Erase',
-            ),
-            _buildModeTab(
-              mode: EditorMode.addText,
-              icon: Icons.text_fields,
-              label: 'Add Text',
-            ),
-            _buildModeTab(
-              mode: EditorMode.eyedropper,
-              icon: Icons.colorize,
-              label: 'Color Picker',
-            ),
-          ],
+    color: scheme.surfaceContainerHighest,
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.spaceAround,
+      children: [
+        _buildModeTab(
+          mode: EditorMode.selectText,
+          icon: Icons.touch_app,
+          label: 'Edit Text',
         ),
-      );
+        _buildModeTab(
+          mode: EditorMode.paintBrush,
+          icon: Icons.brush,
+          label: 'Paint / Erase',
+        ),
+        _buildModeTab(
+          mode: EditorMode.addText,
+          icon: Icons.text_fields,
+          label: 'Add Text',
+        ),
+        _buildModeTab(
+          mode: EditorMode.eyedropper,
+          icon: Icons.colorize,
+          label: 'Color Picker',
+        ),
+      ],
+    ),
+  );
 
   Widget _buildModeTab({
     required EditorMode mode,
@@ -1028,35 +1252,44 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
   }) {
     final selected = _activeMode == mode;
     final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: () => setState(() {
-        _activeMode = mode;
-        if (mode != EditorMode.addText) _selectedTextId = null;
-      }),
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? scheme.primaryContainer : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 20,
-              color: selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
-            ),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: selected ? FontWeight.bold : FontWeight.normal,
-                color: selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
+    return Expanded(
+      child: InkWell(
+        onTap: () => setState(() {
+          _resetGesture();
+          _activeMode = mode;
+          if (mode != EditorMode.addText) _selectedTextId = null;
+        }),
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          decoration: BoxDecoration(
+            color: selected ? scheme.primaryContainer : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 20,
+                color: selected
+                    ? scheme.onPrimaryContainer
+                    : scheme.onSurfaceVariant,
               ),
-            ),
-          ],
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                  color: selected
+                      ? scheme.onPrimaryContainer
+                      : scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1067,7 +1300,9 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
     AddedTextElement? selectedElem;
     if (_selectedTextId != null && _activeMode == EditorMode.addText) {
       try {
-        selectedElem = currentTextElements.firstWhere((e) => e.id == _selectedTextId);
+        selectedElem = currentTextElements.firstWhere(
+          (e) => e.id == _selectedTextId,
+        );
       } catch (_) {}
     }
 
@@ -1096,20 +1331,32 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                   onPressed: () {
                     _showTextEditDialog(
                       initialText: elem.text,
+                      element: elem,
                       initialOpacity: elem.opacity,
                       title: 'Edit Added Text',
-                      onSave: (newText, font, size, isBold, isItalic, opacity, fg, bg) {
-                        setState(() {
-                          elem.text = newText;
-                          elem.fontFamily = font;
-                          elem.fontSize = size;
-                          elem.isBold = isBold;
-                          elem.isItalic = isItalic;
-                          elem.opacity = opacity;
-                          elem.color = fg;
-                          elem.bgColor = bg;
-                        });
-                      },
+                      onSave:
+                          (
+                            newText,
+                            font,
+                            size,
+                            isBold,
+                            isItalic,
+                            opacity,
+                            fg,
+                            bg,
+                          ) {
+                            setState(() {
+                              _recordEdit();
+                              elem.text = newText;
+                              elem.fontFamily = font;
+                              elem.fontSize = size;
+                              elem.isBold = isBold;
+                              elem.isItalic = isItalic;
+                              elem.opacity = opacity;
+                              elem.color = fg;
+                              elem.bgColor = bg;
+                            });
+                          },
                     );
                   },
                 ),
@@ -1118,6 +1365,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                   tooltip: 'Delete Text',
                   onPressed: () {
                     setState(() {
+                      _recordEdit();
                       currentTextElements.remove(elem);
                       _selectedTextId = null;
                     });
@@ -1132,6 +1380,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                   icon: const Icon(Icons.remove_circle_outline, size: 20),
                   onPressed: () {
                     setState(() {
+                      _recordEdit();
                       elem.fontSize = (elem.fontSize - 1).clamp(2.0, 120.0);
                     });
                   },
@@ -1141,6 +1390,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                     value: elem.fontSize.clamp(2.0, 120.0),
                     min: 2,
                     max: 120,
+                    onChangeStart: (_) => _recordEdit(),
                     onChanged: (val) {
                       setState(() => elem.fontSize = val);
                     },
@@ -1150,6 +1400,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                   icon: const Icon(Icons.add_circle_outline, size: 20),
                   onPressed: () {
                     setState(() {
+                      _recordEdit();
                       elem.fontSize = (elem.fontSize + 1).clamp(2.0, 120.0);
                     });
                   },
@@ -1168,6 +1419,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                     min: 0.02,
                     max: 1.0,
                     divisions: 49,
+                    onChangeStart: (_) => _recordEdit(),
                     onChanged: (val) {
                       setState(() => elem.opacity = val);
                     },
@@ -1190,26 +1442,30 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
           children: [
             Row(
               children: [
-                const Text('Shape: ', style: TextStyle(fontWeight: FontWeight.bold)),
-                SegmentedButton<BrushShape>(
-                  segments: const [
-                    ButtonSegment(
+                Expanded(
+                  child: SegmentedButton<BrushShape>(
+                    segments: const [
+                      ButtonSegment(
                         value: BrushShape.circle,
                         icon: Icon(Icons.circle, size: 16),
-                        label: Text('Circle')),
-                    ButtonSegment(
+                        label: Text('Circle'),
+                      ),
+                      ButtonSegment(
                         value: BrushShape.square,
                         icon: Icon(Icons.square, size: 16),
-                        label: Text('Square')),
-                    ButtonSegment(
+                        label: Text('Square'),
+                      ),
+                      ButtonSegment(
                         value: BrushShape.rectangleBox,
                         icon: Icon(Icons.crop_landscape, size: 16),
-                        label: Text('Box Fill')),
-                  ],
-                  selected: {_brushShape},
-                  onSelectionChanged: (val) {
-                    setState(() => _brushShape = val.first);
-                  },
+                        label: Text('Box Fill'),
+                      ),
+                    ],
+                    selected: {_brushShape},
+                    onSelectionChanged: (val) {
+                      setState(() => _brushShape = val.first);
+                    },
+                  ),
                 ),
               ],
             ),
@@ -1237,7 +1493,9 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                         color: c,
                         shape: BoxShape.circle,
                         border: Border.all(
-                          color: _selectedColor == c ? scheme.primary : Colors.grey,
+                          color: _selectedColor == c
+                              ? scheme.primary
+                              : Colors.grey,
                           width: _selectedColor == c ? 3.0 : 1.0,
                         ),
                       ),
@@ -1312,7 +1570,9 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
 
     final strokes = _pageStrokes[_pageIndex] ?? [];
     final textElems = _pageTextElements[_pageIndex] ?? [];
-    final currentZoom = _transformationController.value.getMaxScaleOnAxis().clamp(1.0, 10.0);
+    final currentZoom = _transformationController.value
+        .getMaxScaleOnAxis()
+        .clamp(1.0, 10.0);
     final isAddTextMode = _activeMode == EditorMode.addText;
 
     return LayoutBuilder(
@@ -1325,7 +1585,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
               minScale: 1.0,
               maxScale: 5.0,
               scaleEnabled: true,
-              panEnabled: _activeMode != EditorMode.paintBrush || _activePointers.length > 1,
+              panEnabled: _activeMode != EditorMode.paintBrush,
               child: Center(
                 child: AspectRatio(
                   aspectRatio: info.effectiveWidth / info.effectiveHeight,
@@ -1337,8 +1597,12 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
 
                       return Listener(
                         onPointerDown: (event) {
-                          _activePointers.add(event.pointer);
-                          if (_activePointers.length == 1 && _activeMode == EditorMode.paintBrush) {
+                          setState(() => _activePointers.add(event.pointer));
+                          if (_activePointers.length > 1) {
+                            setState(_resetCurrentStroke);
+                          }
+                          if (_activePointers.length == 1 &&
+                              _activeMode == EditorMode.paintBrush) {
                             final fracPos = Offset(
                               (event.localPosition.dx / w).clamp(0.0, 1.0),
                               (event.localPosition.dy / h).clamp(0.0, 1.0),
@@ -1350,19 +1614,21 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                               _currentStroke = DrawingStroke(
                                 points: [fracPos],
                                 color: _selectedColor,
-                                strokeWidth: _brushSize,
-                                zoomScale: currentZoom,
+                                strokeWidth:
+                                    _brushSize *
+                                    info.effectiveWidth /
+                                    w /
+                                    _transformationController.value
+                                        .getMaxScaleOnAxis(),
                                 shape: _brushShape,
                               );
-                              _pageStrokes.putIfAbsent(_pageIndex, () => []).add(_currentStroke!);
                             }
-                            setState(() {
-                              _clearRedoStack();
-                            });
+                            setState(() {});
                           }
                         },
                         onPointerMove: (event) {
-                          if (_activePointers.length == 1 && _activeMode == EditorMode.paintBrush) {
+                          if (_activePointers.length == 1 &&
+                              _activeMode == EditorMode.paintBrush) {
                             final fracPos = Offset(
                               (event.localPosition.dx / w).clamp(0.0, 1.0),
                               (event.localPosition.dy / h).clamp(0.0, 1.0),
@@ -1370,18 +1636,27 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                             if (_brushShape == BrushShape.rectangleBox) {
                               setState(() => _rectEndPoint = fracPos);
                             } else if (_currentStroke != null) {
-                              setState(() => _currentStroke!.points.add(fracPos));
+                              setState(
+                                () => _currentStroke!.points.add(fracPos),
+                              );
                             }
                           }
                         },
                         onPointerUp: (event) {
                           _activePointers.remove(event.pointer);
-                          if (_activePointers.isEmpty && _activeMode == EditorMode.paintBrush) {
+                          if (_activePointers.isEmpty &&
+                              _activeMode == EditorMode.paintBrush) {
                             if (_brushShape == BrushShape.rectangleBox &&
                                 _rectStartPoint != null &&
                                 _rectEndPoint != null) {
-                              final rect = Rect.fromPoints(_rectStartPoint!, _rectEndPoint!);
-                              _pageStrokes.putIfAbsent(_pageIndex, () => []).add(
+                              _recordEdit();
+                              final rect = Rect.fromPoints(
+                                _rectStartPoint!,
+                                _rectEndPoint!,
+                              );
+                              _pageStrokes
+                                  .putIfAbsent(_pageIndex, () => [])
+                                  .add(
                                     DrawingStroke(
                                       points: [],
                                       color: _selectedColor,
@@ -1393,10 +1668,14 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                               _rectStartPoint = null;
                               _rectEndPoint = null;
                             }
+                            if (_currentStroke != null) {
+                              _recordEdit();
+                              _pageStrokes
+                                  .putIfAbsent(_pageIndex, () => [])
+                                  .add(_currentStroke!);
+                            }
                             _currentStroke = null;
-                            setState(() {
-                              _clearRedoStack();
-                            });
+                            setState(() {});
                           }
                         },
                         onPointerCancel: (event) {
@@ -1409,17 +1688,23 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                           }
                         },
                         child: GestureDetector(
-                          onTapDown: (details) {
+                          onTapUp: (details) {
                             if (_activeMode == EditorMode.eyedropper) {
-                              _handleEyedropperTap(details.localPosition, containerSize);
+                              _handleEyedropperTap(
+                                details.localPosition,
+                                containerSize,
+                              );
                             } else if (_activeMode == EditorMode.addText) {
                               final fracX = details.localPosition.dx / w;
                               final fracY = details.localPosition.dy / h;
+                              final pageScale = w / info.effectiveWidth;
 
                               AddedTextElement? tappedElem;
                               for (final elem in textElems.reversed) {
-                                final boxW = (elem.text.length * elem.fontSize * 0.6) / w;
-                                final boxH = (elem.fontSize * 1.5) / h;
+                                final scaledFont = elem.fontSize * pageScale;
+                                final boxW =
+                                    (elem.text.length * scaledFont * 0.6) / w;
+                                final boxH = (scaledFont * 1.5) / h;
                                 if (fracX >= elem.position.dx - 0.04 &&
                                     fracX <= elem.position.dx + boxW + 0.04 &&
                                     fracY >= elem.position.dy - 0.04 &&
@@ -1430,9 +1715,14 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                               }
 
                               if (tappedElem != null) {
-                                setState(() => _selectedTextId = tappedElem!.id);
+                                setState(
+                                  () => _selectedTextId = tappedElem!.id,
+                                );
                               } else {
-                                _addNewTextAt(details.localPosition, containerSize);
+                                _addNewTextAt(
+                                  details.localPosition,
+                                  containerSize,
+                                );
                               }
                             } else {
                               setState(() => _selectedTextId = null);
@@ -1441,23 +1731,30 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                           child: Stack(
                             fit: StackFit.expand,
                             children: [
+                              const ColoredBox(color: Colors.white),
                               Image.memory(image, fit: BoxFit.fill),
 
                               if (_activeMode == EditorMode.selectText)
                                 for (final line in lines)
                                   _buildTapTarget(line, info, w, h),
 
-                              CustomPaint(
-                                size: Size(w, h),
-                                painter: _CanvasEditsPainter(
-                                  strokes: strokes,
-                                  currentStroke: _currentStroke,
-                                  previewRect: _rectStartPoint != null &&
-                                          _rectEndPoint != null
-                                      ? Rect.fromPoints(
-                                          _rectStartPoint!, _rectEndPoint!)
-                                      : null,
-                                  previewColor: _selectedColor,
+                              IgnorePointer(
+                                child: CustomPaint(
+                                  size: Size(w, h),
+                                  painter: _CanvasEditsPainter(
+                                    strokes: strokes,
+                                    pageWidth: info.effectiveWidth,
+                                    currentStroke: _currentStroke,
+                                    previewRect:
+                                        _rectStartPoint != null &&
+                                            _rectEndPoint != null
+                                        ? Rect.fromPoints(
+                                            _rectStartPoint!,
+                                            _rectEndPoint!,
+                                          )
+                                        : null,
+                                    previewColor: _selectedColor,
+                                  ),
                                 ),
                               ),
 
@@ -1468,38 +1765,54 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                                   canvasWidth: w,
                                   canvasHeight: h,
                                   zoomScale: currentZoom,
-                                  isSelected: isAddTextMode && _selectedTextId == elem.id,
+                                  isSelected:
+                                      isAddTextMode &&
+                                      _selectedTextId == elem.id,
                                   isMoveEnabled: isAddTextMode,
                                   onSelect: () {
                                     if (isAddTextMode) {
                                       setState(() => _selectedTextId = elem.id);
                                     }
                                   },
+                                  onEditStart: _recordEdit,
+                                  pageScale: w / info.effectiveWidth,
                                   onUpdate: () => setState(() {}),
                                   onDelete: () {
                                     setState(() {
+                                      _recordEdit();
                                       textElems.remove(elem);
-                                      _pageRedoTextElements.putIfAbsent(_pageIndex, () => []).add(elem);
                                       _selectedTextId = null;
                                     });
                                   },
                                   onOpenEditDialog: () {
                                     _showTextEditDialog(
                                       initialText: elem.text,
+                                      element: elem,
                                       initialOpacity: elem.opacity,
                                       title: 'Edit Added Text',
-                                      onSave: (newText, font, size, isBold, isItalic, opacity, fg, bg) {
-                                        setState(() {
-                                          elem.text = newText;
-                                          elem.fontFamily = font;
-                                          elem.fontSize = size;
-                                          elem.isBold = isBold;
-                                          elem.isItalic = isItalic;
-                                          elem.opacity = opacity;
-                                          elem.color = fg;
-                                          elem.bgColor = bg;
-                                        });
-                                      },
+                                      onSave:
+                                          (
+                                            newText,
+                                            font,
+                                            size,
+                                            isBold,
+                                            isItalic,
+                                            opacity,
+                                            fg,
+                                            bg,
+                                          ) {
+                                            setState(() {
+                                              _recordEdit();
+                                              elem.text = newText;
+                                              elem.fontFamily = font;
+                                              elem.fontSize = size;
+                                              elem.isBold = isBold;
+                                              elem.isItalic = isItalic;
+                                              elem.opacity = opacity;
+                                              elem.color = fg;
+                                              elem.bgColor = bg;
+                                            });
+                                          },
                                     );
                                   },
                                 ),
@@ -1519,7 +1832,9 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
               bottom: 12,
               child: Card(
                 elevation: 4,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -1567,11 +1882,13 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
       height: height,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => _editExistingLine(line),
+        onTap: _isSaving ? null : () => _editExistingLine(line),
         child: Container(
           decoration: BoxDecoration(
             border: Border.all(
-              color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.35),
+              color: Theme.of(
+                context,
+              ).colorScheme.primary.withValues(alpha: 0.35),
             ),
           ),
         ),
@@ -1580,40 +1897,42 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
   }
 
   Widget _buildPageNav(int total) => SafeArea(
-        top: false,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            IconButton(
-              icon: const Icon(Icons.chevron_left),
-              onPressed: _pageIndex > 0
-                  ? () {
-                      setState(() {
-                        _pageIndex--;
-                        _selectedTextId = null;
-                        _transformationController.value = Matrix4.identity();
-                      });
-                      _loadPage(_pageIndex);
-                    }
-                  : null,
-            ),
-            Text('Page ${_pageIndex + 1} of $total'),
-            IconButton(
-              icon: const Icon(Icons.chevron_right),
-              onPressed: _pageIndex < total - 1
-                  ? () {
-                      setState(() {
-                        _pageIndex++;
-                        _selectedTextId = null;
-                        _transformationController.value = Matrix4.identity();
-                      });
-                      _loadPage(_pageIndex);
-                    }
-                  : null,
-            ),
-          ],
+    top: false,
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        IconButton(
+          icon: const Icon(Icons.chevron_left),
+          onPressed: _pageIndex > 0
+              ? () {
+                  setState(() {
+                    _resetGesture();
+                    _pageIndex--;
+                    _selectedTextId = null;
+                    _transformationController.value = Matrix4.identity();
+                  });
+                  _loadPage(_pageIndex);
+                }
+              : null,
         ),
-      );
+        Text('Page ${_pageIndex + 1} of $total'),
+        IconButton(
+          icon: const Icon(Icons.chevron_right),
+          onPressed: _pageIndex < total - 1
+              ? () {
+                  setState(() {
+                    _resetGesture();
+                    _pageIndex++;
+                    _selectedTextId = null;
+                    _transformationController.value = Matrix4.identity();
+                  });
+                  _loadPage(_pageIndex);
+                }
+              : null,
+        ),
+      ],
+    ),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1630,6 +1949,8 @@ class _InteractiveTextOverlay extends StatefulWidget {
     required this.isMoveEnabled,
     required this.onSelect,
     required this.onUpdate,
+    required this.onEditStart,
+    required this.pageScale,
     required this.onDelete,
     required this.onOpenEditDialog,
   });
@@ -1642,11 +1963,14 @@ class _InteractiveTextOverlay extends StatefulWidget {
   final bool isMoveEnabled;
   final VoidCallback onSelect;
   final VoidCallback onUpdate;
+  final VoidCallback onEditStart;
+  final double pageScale;
   final VoidCallback onDelete;
   final VoidCallback onOpenEditDialog;
 
   @override
-  State<_InteractiveTextOverlay> createState() => _InteractiveTextOverlayState();
+  State<_InteractiveTextOverlay> createState() =>
+      _InteractiveTextOverlayState();
 }
 
 class _InteractiveTextOverlayState extends State<_InteractiveTextOverlay> {
@@ -1657,7 +1981,6 @@ class _InteractiveTextOverlayState extends State<_InteractiveTextOverlay> {
     final h = widget.canvasHeight;
     final isSelected = widget.isSelected;
     final isMoveEnabled = widget.isMoveEnabled;
-    final currentZoom = widget.zoomScale.clamp(1.0, 10.0);
 
     // Scale handle dots proportionally with font size so they don't obscure text
     final handleScale = (elem.fontSize / 18.0).clamp(0.5, 1.2);
@@ -1667,132 +1990,180 @@ class _InteractiveTextOverlayState extends State<_InteractiveTextOverlay> {
     return Positioned(
       left: (elem.position.dx * w) - 16,
       top: (elem.position.dy * h) - 24,
-      child: GestureDetector(
-        behavior: isMoveEnabled ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
-        onTap: isMoveEnabled ? widget.onSelect : null,
-        onDoubleTap: isMoveEnabled ? widget.onOpenEditDialog : null,
-        onPanUpdate: isMoveEnabled
-            ? (details) {
-                final newDx = (elem.position.dx + (details.delta.dx / currentZoom) / w).clamp(0.0, 0.95);
-                final newDy = (elem.position.dy + (details.delta.dy / currentZoom) / h).clamp(0.0, 0.95);
-                elem.position = Offset(newDx, newDy);
-                widget.onUpdate();
-              }
-            : null,
-        child: Padding(
-          padding: const EdgeInsets.only(left: 16, top: 24, right: 16, bottom: 16),
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              // Main Text Box (With Opacity / Fade Support 2% to 100%)
-              Opacity(
-                opacity: elem.opacity.clamp(0.02, 1.0),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: elem.bgColor,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                  child: Text(
-                    elem.text,
-                    style: TextStyle(
-                      fontSize: elem.fontSize,
-                      fontFamily: elem.fontFamily,
-                      fontWeight: elem.isBold ? FontWeight.bold : FontWeight.normal,
-                      fontStyle: elem.isItalic ? FontStyle.italic : FontStyle.normal,
-                      color: elem.color,
+      width: (w * (1 - elem.position.dx)) + 32,
+      child: IgnorePointer(
+        ignoring: !isMoveEnabled,
+        child: GestureDetector(
+          behavior: isMoveEnabled
+              ? HitTestBehavior.opaque
+              : HitTestBehavior.deferToChild,
+          onTap: isMoveEnabled ? widget.onSelect : null,
+          onDoubleTap: isMoveEnabled ? widget.onOpenEditDialog : null,
+          onPanStart: isMoveEnabled ? (_) => widget.onEditStart() : null,
+          onPanUpdate: isMoveEnabled
+              ? (details) {
+                  final newDx = (elem.position.dx + details.delta.dx / w).clamp(
+                    0.0,
+                    0.95,
+                  );
+                  final newDy = (elem.position.dy + details.delta.dy / h).clamp(
+                    0.0,
+                    0.95,
+                  );
+                  elem.position = Offset(newDx, newDy);
+                  widget.onUpdate();
+                }
+              : null,
+          child: Padding(
+            padding: const EdgeInsets.only(
+              left: 16,
+              top: 24,
+              right: 16,
+              bottom: 16,
+            ),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                // Main Text Box (With Opacity / Fade Support 2% to 100%)
+                Opacity(
+                  opacity: elem.opacity.clamp(0.02, 1.0),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: Colors.transparent,
+                      borderRadius: BorderRadius.circular(4),
                     ),
-                  ),
-                ),
-              ),
 
-              if (isSelected && isMoveEnabled) ...[
-                // Top-Left Move Handle (Bold Blue Dot)
-                Positioned(
-                  left: handleOffset,
-                  top: handleOffset,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onPanUpdate: (details) {
-                      final newDx = (elem.position.dx + (details.delta.dx / currentZoom) / w).clamp(0.0, 0.95);
-                      final newDy = (elem.position.dy + (details.delta.dy / currentZoom) / h).clamp(0.0, 0.95);
-                      elem.position = Offset(newDx, newDy);
-                      widget.onUpdate();
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.all(4),
-                      child: Container(
-                        width: dotSize,
-                        height: dotSize,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1976D2), // Bold Blue
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 1.5),
-                          boxShadow: const [
-                            BoxShadow(color: Colors.black26, blurRadius: 3, offset: Offset(0, 1))
-                          ],
-                        ),
+                    child: Text(
+                      elem.text,
+                      textScaler: TextScaler.noScaling,
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        inherit: false,
+                        fontSize: elem.fontSize * widget.pageScale,
+                        fontFamily: elem.fontFamily,
+                        fontWeight: elem.isBold
+                            ? FontWeight.bold
+                            : FontWeight.normal,
+                        fontStyle: elem.isItalic
+                            ? FontStyle.italic
+                            : FontStyle.normal,
+                        color: elem.color,
+                        backgroundColor: elem.bgColor,
                       ),
                     ),
                   ),
                 ),
 
-                // Top-Right Delete Handle (Bold Red Dot)
-                Positioned(
-                  right: handleOffset,
-                  top: handleOffset,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: widget.onDelete,
-                    child: Container(
-                      padding: const EdgeInsets.all(4),
+                if (isSelected && isMoveEnabled) ...[
+                  // Top-Left Move Handle (Bold Blue Dot)
+                  Positioned(
+                    left: handleOffset,
+                    top: handleOffset,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onPanStart: (_) => widget.onEditStart(),
+                      onPanUpdate: (details) {
+                        final newDx = (elem.position.dx + details.delta.dx / w)
+                            .clamp(0.0, 0.95);
+                        final newDy = (elem.position.dy + details.delta.dy / h)
+                            .clamp(0.0, 0.95);
+                        elem.position = Offset(newDx, newDy);
+                        widget.onUpdate();
+                      },
                       child: Container(
-                        width: dotSize,
-                        height: dotSize,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFD32F2F), // Bold Red
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 1.5),
-                          boxShadow: const [
-                            BoxShadow(color: Colors.black26, blurRadius: 3, offset: Offset(0, 1))
-                          ],
+                        padding: const EdgeInsets.all(4),
+                        child: Container(
+                          width: dotSize,
+                          height: dotSize,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF1976D2), // Bold Blue
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 1.5),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Colors.black26,
+                                blurRadius: 3,
+                                offset: Offset(0, 1),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
 
-                // Bottom-Right Resize Corner Handle (Bold Green Dot)
-                Positioned(
-                  right: handleOffset,
-                  bottom: handleOffset,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onPanUpdate: (details) {
-                      final scaleDelta = ((details.delta.dx + details.delta.dy) / currentZoom) * 0.35;
-                      final newSize = (elem.fontSize + scaleDelta).clamp(2.0, 120.0);
-                      elem.fontSize = newSize;
-                      widget.onUpdate();
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.all(4),
+                  // Top-Right Delete Handle (Bold Red Dot)
+                  Positioned(
+                    right: handleOffset,
+                    top: handleOffset,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: widget.onDelete,
                       child: Container(
-                        width: dotSize,
-                        height: dotSize,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF388E3C), // Bold Green
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 1.5),
-                          boxShadow: const [
-                            BoxShadow(color: Colors.black26, blurRadius: 3, offset: Offset(0, 1))
-                          ],
+                        padding: const EdgeInsets.all(4),
+                        child: Container(
+                          width: dotSize,
+                          height: dotSize,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFD32F2F), // Bold Red
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 1.5),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Colors.black26,
+                                blurRadius: 3,
+                                offset: Offset(0, 1),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
+
+                  // Bottom-Right Resize Corner Handle (Bold Green Dot)
+                  Positioned(
+                    right: handleOffset,
+                    bottom: handleOffset,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onPanStart: (_) => widget.onEditStart(),
+                      onPanUpdate: (details) {
+                        final scaleDelta =
+                            ((details.delta.dx + details.delta.dy) /
+                                widget.pageScale) *
+                            0.35;
+                        final newSize = (elem.fontSize + scaleDelta).clamp(
+                          2.0,
+                          120.0,
+                        );
+                        elem.fontSize = newSize;
+                        widget.onUpdate();
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        child: Container(
+                          width: dotSize,
+                          height: dotSize,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF388E3C), // Bold Green
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 1.5),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Colors.black26,
+                                blurRadius: 3,
+                                offset: Offset(0, 1),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -1807,12 +2178,14 @@ class _InteractiveTextOverlayState extends State<_InteractiveTextOverlay> {
 class _CanvasEditsPainter extends CustomPainter {
   _CanvasEditsPainter({
     required this.strokes,
+    required this.pageWidth,
     this.currentStroke,
     this.previewRect,
     this.previewColor,
   });
 
   final List<DrawingStroke> strokes;
+  final double pageWidth;
   final DrawingStroke? currentStroke;
   final Rect? previewRect;
   final Color? previewColor;
@@ -1852,7 +2225,8 @@ class _CanvasEditsPainter extends CustomPainter {
     if (stroke.points.isEmpty) return;
 
     // Scale-compensated stroke width so brush size stays fine-grained when zoomed in
-    final effectiveWidth = stroke.strokeWidth / stroke.zoomScale;
+    final effectiveWidth =
+        stroke.strokeWidth / stroke.zoomScale * w / pageWidth;
 
     final paint = Paint()
       ..color = stroke.color
@@ -1867,11 +2241,23 @@ class _CanvasEditsPainter extends CustomPainter {
 
     if (stroke.points.length == 1) {
       final p = stroke.points.first;
-      canvas.drawCircle(
-        Offset(p.dx * w, p.dy * h),
-        effectiveWidth / 2,
-        Paint()..color = stroke.color,
-      );
+      final center = Offset(p.dx * w, p.dy * h);
+      if (stroke.shape == BrushShape.square) {
+        canvas.drawRect(
+          Rect.fromCenter(
+            center: center,
+            width: effectiveWidth,
+            height: effectiveWidth,
+          ),
+          Paint()..color = stroke.color,
+        );
+      } else {
+        canvas.drawCircle(
+          center,
+          effectiveWidth / 2,
+          Paint()..color = stroke.color,
+        );
+      }
     } else {
       for (var i = 0; i < stroke.points.length - 1; i++) {
         canvas.drawLine(
@@ -1885,4 +2271,28 @@ class _CanvasEditsPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _CanvasEditsPainter oldDelegate) => true;
+}
+
+class _TextEditSheet extends StatefulWidget {
+  const _TextEditSheet({required this.initialText, required this.builder});
+  final String initialText;
+  final Widget Function(BuildContext, TextEditingController) builder;
+
+  @override
+  State<_TextEditSheet> createState() => _TextEditSheetState();
+}
+
+class _TextEditSheetState extends State<_TextEditSheet> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialText,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _controller);
 }

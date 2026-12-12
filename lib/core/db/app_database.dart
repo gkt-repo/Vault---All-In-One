@@ -16,7 +16,7 @@ class AppDatabase {
   AppDatabase._();
   static final AppDatabase instance = AppDatabase._();
 
-  static const int _dbVersion = 11;
+  static const int _dbVersion = 12;
 
   Database? _db;
 
@@ -201,9 +201,25 @@ class AppDatabase {
     11: [
       'ALTER TABLE bill ADD COLUMN reminderDate INTEGER',
     ],
+    // v12: Task Reminder — dedicated table for manually written task reminders
+    // with exact future date+time notifications (kept separate from the
+    // retired Daily Planner `task` table so old planner rows don't mix in).
+    12: [
+      '''CREATE TABLE task_reminder(
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          notes TEXT,
+          remindAt INTEGER NOT NULL,
+          done INTEGER NOT NULL DEFAULT 0,
+          notifId INTEGER,
+          createdAt INTEGER NOT NULL
+        )''',
+    ],
   };
 
   /// The complete schema at version 1.
+  /// Tables from retired tools remain so upgrades and older backups preserve
+  /// existing records, including references to encrypted media.
   static const List<String> _schemaV1 = [
     // ---- Expense Tracker ----
     '''CREATE TABLE wallet(
@@ -374,7 +390,7 @@ class AppDatabase {
         createdAt INTEGER NOT NULL
       )''',
 
-    // ---- Warranty Tracker ----
+    // ---- Warranty Tracker (retired; kept for upgrades & backups) ----
     '''CREATE TABLE warranty(
         id TEXT PRIMARY KEY,
         product TEXT NOT NULL,
@@ -396,7 +412,7 @@ class AppDatabase {
         createdAt INTEGER NOT NULL
       )''',
 
-    // ---- Countdown ----
+    // ---- Countdown (retired; kept for upgrades & backups) ----
     '''CREATE TABLE countdown_event(
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
@@ -458,7 +474,7 @@ class AppDatabase {
         createdAt INTEGER NOT NULL
       )''',
 
-    // ---- Receipt Organizer ----
+    // ---- Receipt Organizer (retired; kept for upgrades & backups) ----
     '''CREATE TABLE receipt(
         id TEXT PRIMARY KEY,
         photo TEXT,
@@ -466,6 +482,17 @@ class AppDatabase {
         amount REAL,
         date INTEGER,
         category TEXT
+      )''',
+
+    // ---- Task Reminder (added v12) ----
+    '''CREATE TABLE task_reminder(
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        notes TEXT,
+        remindAt INTEGER NOT NULL,
+        done INTEGER NOT NULL DEFAULT 0,
+        notifId INTEGER,
+        createdAt INTEGER NOT NULL
       )''',
 
     // ---- Per-space UI preferences (added v2) ----

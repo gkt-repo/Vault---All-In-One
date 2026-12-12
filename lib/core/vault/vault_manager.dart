@@ -6,7 +6,12 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 
+import '../backup/auto_backup_manager.dart';
+import '../backup/backup_queue.dart';
+import '../backup/cloud_backup_service.dart';
 import '../db/app_database.dart';
+import '../notifications/notification_service.dart';
+import '../settings/settings_provider.dart';
 import 'biometric_key.dart';
 import 'crypto.dart';
 import 'legacy_media_migration.dart';
@@ -75,6 +80,18 @@ class VaultManager {
     await _verifyCurrentCredentials(idx, password);
 
     final pepper = await _pepper();
+    try {
+      await _saveAutoUnlock(idx, master, pepper);
+    } finally {
+      VaultCrypto.zero(pepper);
+    }
+  }
+
+  Future<void> _saveAutoUnlock(
+    int idx,
+    Uint8List master,
+    Uint8List pepper,
+  ) async {
     final wrapped = await VaultCrypto.aesGcmWrap(master, pepper);
     try {
       // Write the key first: a crash before the slot marker leaves no space
@@ -82,7 +99,6 @@ class VaultManager {
       await _secure.write(_kAutoUnlockMaster, _hex(wrapped));
       await _secure.write(_kAutoUnlockSlot, idx.toString());
     } finally {
-      VaultCrypto.zero(pepper);
       VaultCrypto.zero(wrapped);
     }
   }
@@ -145,6 +161,8 @@ class VaultManager {
   // ---- Registration -------------------------------------------------------
 
   /// Create a brand-new encrypted space protected by [password] + fingerprint.
+  /// Startup authentication is skipped by default after this initial setup;
+  /// the user can require it later in Settings → Security.
   /// On the very first real space created, any legacy plaintext DB is migrated
   /// in and then securely deleted.
   Future<void> register(String password) async {
@@ -157,56 +175,69 @@ class VaultManager {
       recreateOnInvalidation: true,
     );
     final pepper = await _pepper();
+    Uint8List? pwKey;
+    Uint8List? kek;
+    Uint8List? masterKey;
+    var handedOff = false;
+    try {
+      final slots = await _slotStore();
+      final occupied = await _occupied();
 
-    final slots = await _slotStore();
-    final occupied = await _occupied();
+      // Refuse if this password already unlocks an existing space. Login opens the
+      // first slot whose tag verifies, so registering a second space under the
+      // same password would silently strand it — reachable by neither login (the
+      // earlier slot always wins) nor a second register. Try the password against
+      // every occupied slot first and bail out before allocating a new one.
+      if (await _passwordUnlocksExisting(
+        password,
+        pepper,
+        bioSecret,
+        slots,
+        occupied,
+      )) {
+        throw VaultException('A space with this password already exists');
+      }
 
-    // Refuse if this password already unlocks an existing space. Login opens the
-    // first slot whose tag verifies, so registering a second space under the
-    // same password would silently strand it — reachable by neither login (the
-    // earlier slot always wins) nor a second register. Try the password against
-    // every occupied slot first and bail out before allocating a new one.
-    if (await _passwordUnlocksExisting(
-      password,
-      pepper,
-      bioSecret,
-      slots,
-      occupied,
-    )) {
-      VaultCrypto.zero(bioSecret);
-      throw VaultException('A space with this password already exists');
+      final salt = VaultCrypto.randomBytes(VaultCrypto.saltLength);
+      pwKey = await VaultCrypto.argon2id(password, salt, pepper);
+      kek = await VaultCrypto.hkdf(pwKey, bioSecret);
+      masterKey = VaultCrypto.randomKey();
+      final wrapped = await VaultCrypto.aesGcmWrap(masterKey, kek);
+
+      final idx = slots.pickWritableSlot(occupied);
+      if (idx == null) {
+        throw VaultException('No space available');
+      }
+
+      await slots.writeSlot(idx, SlotStore.packSlot(salt, wrapped));
+      await _setOccupied({...occupied, idx});
+
+      final dbKey = VaultCrypto.dbKeyFromMasterKey(masterKey);
+      final path = await _spaceDbPath(idx);
+
+      // Migrate the pre-vault plaintext DB into the first real space that is
+      // created into a not-yet-existing file. Never migrate into guest.
+      if (!await File(path).exists()) {
+        await _migrateLegacyInto(path, dbKey);
+      }
+
+      await AppDatabase.instance.openSpace(path, key: dbKey);
+      await _openMedia(masterKey, await _spaceMediaDir(idx));
+      await _afterUnlock(masterKey, isGuest: false);
+      // Registration has already verified the password and fingerprint, so
+      // save the auto-open key without asking for a second biometric check.
+      await _saveAutoUnlock(idx, masterKey, pepper);
+      session.onUnlocked(slotIndex: idx, isGuest: false, masterKey: masterKey);
+      handedOff = true;
+    } finally {
+      _zeroAll([
+        bioSecret,
+        pepper,
+        ?pwKey,
+        ?kek,
+        if (!handedOff) ?masterKey,
+      ]);
     }
-
-    final salt = VaultCrypto.randomBytes(VaultCrypto.saltLength);
-    final pwKey = await VaultCrypto.argon2id(password, salt, pepper);
-    final kek = await VaultCrypto.hkdf(pwKey, bioSecret);
-    final masterKey = VaultCrypto.randomKey();
-    final wrapped = await VaultCrypto.aesGcmWrap(masterKey, kek);
-
-    final idx = slots.pickWritableSlot(occupied);
-    if (idx == null) {
-      _zeroAll([bioSecret, pwKey, kek]);
-      throw VaultException('No space available');
-    }
-
-    await slots.writeSlot(idx, SlotStore.packSlot(salt, wrapped));
-    await _setOccupied({...occupied, idx});
-
-    final dbKey = VaultCrypto.dbKeyFromMasterKey(masterKey);
-    final path = await _spaceDbPath(idx);
-
-    // Migrate the pre-vault plaintext DB into the first real space that is
-    // created into a not-yet-existing file. Never migrate into guest.
-    if (!await File(path).exists()) {
-      await _migrateLegacyInto(path, dbKey);
-    }
-
-    await AppDatabase.instance.openSpace(path, key: dbKey);
-    await _openMedia(masterKey, await _spaceMediaDir(idx));
-    await _afterUnlock(masterKey, isGuest: false);
-    // Intermediate secrets are no longer needed once the space is open.
-    _zeroAll([bioSecret, pwKey, kek]);
-    session.onUnlocked(slotIndex: idx, isGuest: false, masterKey: masterKey);
   }
 
   /// Whether [password] (+ the fingerprint secret) unwraps any currently
@@ -316,35 +347,61 @@ class VaultManager {
 
     final bioSecret = await BiometricKey.instance.getBioSecret();
     final pepper = await _pepper();
-    final slots = await _slotStore();
+    Uint8List? oldPwKey;
+    Uint8List? oldKek;
+    Uint8List? check;
+    Uint8List? newPwKey;
+    Uint8List? newKek;
+    try {
+      final slots = await _slotStore();
 
-    // Verify the current password by unwrapping the existing slot.
-    final raw = await slots.readSlot(idx);
-    final oldPwKey = await VaultCrypto.argon2id(
-      currentPassword,
-      SlotStore.saltOf(raw),
-      pepper,
-    );
-    final oldKek = await VaultCrypto.hkdf(oldPwKey, bioSecret);
-    final check = await VaultCrypto.aesGcmUnwrap(
-      SlotStore.wrappedOf(raw),
-      oldKek,
-    );
-    VaultCrypto.zero(oldPwKey);
-    VaultCrypto.zero(oldKek);
-    if (check == null) {
-      VaultCrypto.zero(bioSecret);
-      throw VaultException('Incorrect current password');
+      // Verify the current password by unwrapping the existing slot.
+      final raw = await slots.readSlot(idx);
+      oldPwKey = await VaultCrypto.argon2id(
+        currentPassword,
+        SlotStore.saltOf(raw),
+        pepper,
+      );
+      oldKek = await VaultCrypto.hkdf(oldPwKey, bioSecret);
+      check = await VaultCrypto.aesGcmUnwrap(
+        SlotStore.wrappedOf(raw),
+        oldKek,
+      );
+      if (check == null) {
+        throw VaultException('Incorrect current password');
+      }
+
+      // Ensure another occupied slot doesn't already use this password so
+      // neither space becomes stranded on future logins.
+      final otherSlots = (await _occupied()).where((i) => i != idx).toSet();
+      if (otherSlots.isNotEmpty &&
+          await _passwordUnlocksExisting(
+            newPassword,
+            pepper,
+            bioSecret,
+            slots,
+            otherSlots,
+          )) {
+        throw VaultException('A space with this password already exists');
+      }
+
+      // Re-wrap the same master key under the new password + fresh salt.
+      final newSalt = VaultCrypto.randomBytes(VaultCrypto.saltLength);
+      newPwKey = await VaultCrypto.argon2id(newPassword, newSalt, pepper);
+      newKek = await VaultCrypto.hkdf(newPwKey, bioSecret);
+      final newWrapped = await VaultCrypto.aesGcmWrap(master, newKek);
+      await slots.writeSlot(idx, SlotStore.packSlot(newSalt, newWrapped));
+    } finally {
+      _zeroAll([
+        bioSecret,
+        pepper,
+        ?oldPwKey,
+        ?oldKek,
+        ?check,
+        ?newPwKey,
+        ?newKek,
+      ]);
     }
-    VaultCrypto.zero(check);
-
-    // Re-wrap the same master key under the new password + fresh salt.
-    final newSalt = VaultCrypto.randomBytes(VaultCrypto.saltLength);
-    final newPwKey = await VaultCrypto.argon2id(newPassword, newSalt, pepper);
-    final newKek = await VaultCrypto.hkdf(newPwKey, bioSecret);
-    final newWrapped = await VaultCrypto.aesGcmWrap(master, newKek);
-    await slots.writeSlot(idx, SlotStore.packSlot(newSalt, newWrapped));
-    _zeroAll([newPwKey, newKek, bioSecret]);
   }
 
   /// Check [password] against one specific open space while also requiring a
@@ -388,6 +445,28 @@ class VaultManager {
     if (session.isGuest || idx == null) {
       throw VaultException('This space cannot be deleted');
     }
+    String? backupScope;
+    final notifIds = <int>[];
+    if (AppDatabase.instance.isOpen) {
+      try {
+        backupScope = await AutoBackupManager.backupId();
+      } catch (_) {}
+      try {
+        final db = await AppDatabase.instance.database;
+        for (final table in const ['bill', 'task_reminder']) {
+          final rows = await db.query(
+            table,
+            columns: ['notifId'],
+            where: 'notifId IS NOT NULL',
+          );
+          for (final row in rows) {
+            final id = row['notifId'] as int?;
+            if (id != null) notifIds.add(id);
+          }
+        }
+      } catch (_) {}
+    }
+
     final dbPath = await _spaceDbPath(idx);
     final mediaDir = await _spaceMediaDir(idx);
 
@@ -402,9 +481,26 @@ class VaultManager {
 
     final slots = await _slotStore();
     await slots.writeSlot(idx, VaultCrypto.randomBytes(SlotStore.slotBytes));
-    final occupied = await _occupied();
-    await _setOccupied(occupied..remove(idx));
+    final occupied = (await _occupied())..remove(idx);
+    await _setOccupied(occupied);
     if ((await _autoUnlockSlot()) == idx) await _clearAutoUnlock();
+
+    for (final id in notifIds) {
+      await NotificationService.instance.cancel(id);
+    }
+    if (backupScope != null) {
+      try {
+        await (await BackupQueue.open()).remove(backupScope);
+      } catch (_) {}
+      try {
+        await SettingsProvider.removeCloudBackup(backupScope);
+      } catch (_) {}
+    }
+    if (occupied.isEmpty) {
+      try {
+        await CloudBackupService.setAutoBackupPassword(null);
+      } catch (_) {}
+    }
 
     // Resets session state (already-closed DB/media are no-ops) and returns the
     // UI to the auth gate.

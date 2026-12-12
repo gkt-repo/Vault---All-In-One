@@ -5,6 +5,8 @@ import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:flutter_timezone/flutter_timezone.dart';
 
+import '../vault/picker_guard.dart';
+
 /// Wrapper around flutter_local_notifications for scheduling reminders.
 /// Everything is defensive: on platforms/where init fails, calls are no-ops so
 /// the rest of the app keeps working.
@@ -14,8 +16,24 @@ class NotificationService {
 
   final _plugin = FlutterLocalNotificationsPlugin();
   bool _ready = false;
+  Future<void>? _initFuture;
 
   Future<void> init() async {
+    if (_ready) return;
+    final pending = _initFuture;
+    if (pending != null) return pending;
+    final future = _doInit();
+    _initFuture = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_initFuture, future)) {
+        _initFuture = null;
+      }
+    }
+  }
+
+  Future<void> _doInit() async {
     if (_ready) return;
     try {
       tz.initializeTimeZones();
@@ -65,7 +83,7 @@ class NotificationService {
           const AndroidNotificationChannel(
             'reminders',
             'Reminders',
-            description: 'Bill, event and expiry reminders',
+            description: 'Task, rent and borrow/lend reminders',
             importance: Importance.max,
             playSound: true,
             enableVibration: true,
@@ -83,6 +101,21 @@ class NotificationService {
         );
       }
       _ready = true;
+      // Previously scheduled Vehicle Log and Bill Reminder alarms survive app
+      // updates. Their titles identify them even while the encrypted space is
+      // locked.
+      try {
+        for (final reminder in await _plugin.pendingNotificationRequests()) {
+          final title = reminder.title;
+          if (title != null &&
+              (title.startsWith('Insurance expiring: ') ||
+                  title.startsWith('Bill due: '))) {
+            await _plugin.cancel(reminder.id);
+          }
+        }
+      } catch (e) {
+        debugPrint('Legacy reminder cleanup failed: $e');
+      }
     } catch (e) {
       debugPrint('Notifications unavailable: $e');
     }
@@ -99,7 +132,9 @@ class NotificationService {
       if (androidPlugin != null) {
         final notif = await androidPlugin.requestNotificationsPermission();
         try {
-          await androidPlugin.requestExactAlarmsPermission();
+          await PickerGuard.run(
+            () => androidPlugin.requestExactAlarmsPermission(),
+          );
         } catch (e) {
           debugPrint('Exact alarm permission unavailable: $e');
         }
@@ -115,7 +150,7 @@ class NotificationService {
     android: AndroidNotificationDetails(
       'reminders',
       'Reminders',
-      channelDescription: 'Bill, event and expiry reminders',
+      channelDescription: 'Task, rent and borrow/lend reminders',
       importance: Importance.max,
       priority: Priority.max,
       icon: '@drawable/ic_notification',

@@ -31,6 +31,15 @@ void main() {
             if (methodCall.method == 'initialize') {
               return true;
             }
+            if (methodCall.method == 'pendingNotificationRequests') {
+              return [
+                {'id': 101, 'title': 'Insurance expiring: Car'},
+                {'id': 102, 'title': 'Bill due: Electricity'},
+                {'id': 103, 'title': '✅ Attendance check'},
+                {'id': 104, 'title': 'Rent due: Room 2'},
+                {'id': 105, 'title': 'Task reminder: Submit lab'},
+              ];
+            }
             if (methodCall.method == 'canScheduleExactNotifications') {
               return exactAllowed;
             }
@@ -83,6 +92,12 @@ void main() {
               c.arguments['id'] == 'attendance_reminder',
         ),
         isTrue,
+      );
+      expect(
+        channelCalls
+            .where((c) => c.method == 'cancel')
+            .map((c) => c.arguments['id']),
+        [101, 102],
       );
     },
   );

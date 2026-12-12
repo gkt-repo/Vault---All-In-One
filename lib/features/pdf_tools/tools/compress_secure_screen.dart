@@ -69,8 +69,12 @@ class _CompressTabState extends State<_CompressTab> {
   double _quality = 60;
 
   Future<void> _pick() async {
-    final file = await PdfService.instance.pickPdf();
-    if (file != null) setState(() => _pdf = file);
+    final file = await runPdfTask(
+      context,
+      PdfService.instance.pickPdf,
+      message: 'Selecting PDF…',
+    );
+    if (file != null && mounted) setState(() => _pdf = file);
   }
 
   Future<void> _run() async {
@@ -95,8 +99,10 @@ class _CompressTabState extends State<_CompressTab> {
         children: [
           _PdfHeader(pdf: _pdf, onPick: _pick),
           const SizedBox(height: 20),
-          Text('Image quality: ${_quality.round()}%',
-              style: Theme.of(context).textTheme.titleSmall),
+          Text(
+            'Image quality: ${_quality.round()}%',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
           Slider(
             value: _quality,
             min: 20,
@@ -141,16 +147,21 @@ class _ProtectTabState extends State<_ProtectTab> {
   }
 
   Future<void> _pick() async {
-    final file = await PdfService.instance.pickPdf();
-    if (file != null) setState(() => _pdf = file);
+    final file = await runPdfTask(
+      context,
+      PdfService.instance.pickPdf,
+      message: 'Selecting PDF…',
+    );
+    if (file != null && mounted) setState(() => _pdf = file);
   }
 
   Future<void> _run() async {
     final pdf = _pdf;
     if (pdf == null) return;
     if (_pwd.text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Enter a password')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Enter a password')));
       return;
     }
     final out = await runPdfTask(
@@ -217,8 +228,12 @@ class _UnlockTabState extends State<_UnlockTab> {
   }
 
   Future<void> _pick() async {
-    final file = await PdfService.instance.pickPdf();
-    if (file != null) setState(() => _pdf = file);
+    final file = await runPdfTask(
+      context,
+      PdfService.instance.pickPdf,
+      message: 'Selecting PDF…',
+    );
+    if (file != null && mounted) setState(() => _pdf = file);
   }
 
   Future<void> _run() async {
@@ -226,7 +241,8 @@ class _UnlockTabState extends State<_UnlockTab> {
     if (pdf == null) return;
     if (_pwd.text.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Enter the current password')));
+        const SnackBar(content: Text('Enter the current password')),
+      );
       return;
     }
     final out = await runPdfTask(

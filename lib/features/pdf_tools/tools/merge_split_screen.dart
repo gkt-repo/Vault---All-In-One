@@ -19,12 +19,13 @@ class MergeSplitScreen extends StatelessWidget {
         appBar: AppBar(
           title: const Text('Merge & Split'),
           bottom: const TabBar(
-            tabs: [Tab(text: 'Merge'), Tab(text: 'Split')],
+            tabs: [
+              Tab(text: 'Merge'),
+              Tab(text: 'Split'),
+            ],
           ),
         ),
-        body: const TabBarView(
-          children: [_MergeTab(), _SplitTab()],
-        ),
+        body: const TabBarView(children: [_MergeTab(), _SplitTab()]),
       ),
     );
   }
@@ -42,9 +43,15 @@ class _MergeTabState extends State<_MergeTab> {
   final List<File> _files = [];
 
   Future<void> _add() async {
-    final picked = await PdfService.instance.pickPdfs();
-    if (picked.isEmpty) return;
-    setState(() => _files.addAll(picked));
+    final picked = await runPdfTask(
+      context,
+      PdfService.instance.pickPdfs,
+      message: 'Selecting PDFs…',
+    );
+    if (picked == null || picked.isEmpty || !mounted) return;
+    setState(() {
+      _files.addAll(picked);
+    });
   }
 
   Future<void> _merge() async {
@@ -66,25 +73,33 @@ class _MergeTabState extends State<_MergeTab> {
         Expanded(
           child: _files.isEmpty
               ? Center(
-                  child: Text('Add two or more PDFs to merge',
-                      style: Theme.of(context).textTheme.bodyMedium),
+                  child: Text(
+                    'Add two or more PDFs to merge',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
                 )
               : ReorderableListView.builder(
                   padding: const EdgeInsets.all(12),
                   itemCount: _files.length,
-                  onReorderItem: (o, n) =>
-                      setState(() => _files.insert(n, _files.removeAt(o))),
+                  onReorderItem: (o, n) => setState(() {
+                    _files.insert(n, _files.removeAt(o));
+                  }),
                   itemBuilder: (context, i) => ListTile(
-                    key: ValueKey(_files[i].path),
+                    key: ObjectKey(_files[i]),
                     leading: CircleAvatar(child: Text('${i + 1}')),
-                    title: Text(p.basename(_files[i].path),
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    title: Text(
+                      p.basename(_files[i].path),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         IconButton(
                           icon: const Icon(Icons.close),
-                          onPressed: () => setState(() => _files.removeAt(i)),
+                          onPressed: () => setState(() {
+                            _files.removeAt(i);
+                          }),
                         ),
                         const Icon(Icons.drag_handle),
                       ],
@@ -136,7 +151,11 @@ class _SplitTabState extends State<_SplitTab> {
   }
 
   Future<void> _pick() async {
-    final file = await PdfService.instance.pickPdf();
+    final file = await runPdfTask(
+      context,
+      PdfService.instance.pickPdf,
+      message: 'Selecting PDF…',
+    );
     if (file == null || !mounted) return;
     final count = await runPdfTask(
       context,
@@ -156,11 +175,16 @@ class _SplitTabState extends State<_SplitTab> {
     final messenger = ScaffoldMessenger.of(context);
 
     if (_mode == _SplitMode.ranges) {
-      final pages =
-          PdfService.parsePageRanges(_rangesCtrl.text, pageCount: _pageCount);
+      final pages = PdfService.parsePageRanges(
+        _rangesCtrl.text,
+        pageCount: _pageCount,
+      );
       if (pages.isEmpty) {
-        messenger.showSnackBar(const SnackBar(
-            content: Text('Enter valid page numbers, e.g. 1-3, 5')));
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Enter valid page numbers, e.g. 1-3, 5'),
+          ),
+        );
         return;
       }
       final out = await runPdfTask(
@@ -169,14 +193,18 @@ class _SplitTabState extends State<_SplitTab> {
         message: 'Extracting…',
       );
       if (out != null && mounted) {
-        await showPdfResult(context,
-            files: [out], title: '${pages.length} page(s) extracted');
+        await showPdfResult(
+          context,
+          files: [out],
+          title: '${pages.length} page(s) extracted',
+        );
       }
     } else {
       final every = int.tryParse(_everyCtrl.text.trim()) ?? 0;
       if (every < 1) {
         messenger.showSnackBar(
-            const SnackBar(content: Text('Enter a page count of 1 or more')));
+          const SnackBar(content: Text('Enter a page count of 1 or more')),
+        );
         return;
       }
       final outs = await runPdfTask(
@@ -185,8 +213,11 @@ class _SplitTabState extends State<_SplitTab> {
         message: 'Splitting…',
       );
       if (outs != null && outs.isNotEmpty && mounted) {
-        await showPdfResult(context,
-            files: outs, title: '${outs.length} file(s) created');
+        await showPdfResult(
+          context,
+          files: outs,
+          title: '${outs.length} file(s) created',
+        );
       }
     }
   }
@@ -204,11 +235,10 @@ class _SplitTabState extends State<_SplitTab> {
                 margin: EdgeInsets.zero,
                 child: ListTile(
                   leading: const Icon(Icons.picture_as_pdf_rounded),
-                  title: Text(pdf == null
-                      ? 'No PDF selected'
-                      : p.basename(pdf.path)),
-                  subtitle:
-                      pdf == null ? null : Text('$_pageCount page(s)'),
+                  title: Text(
+                    pdf == null ? 'No PDF selected' : p.basename(pdf.path),
+                  ),
+                  subtitle: pdf == null ? null : Text('$_pageCount page(s)'),
                   trailing: TextButton(
                     onPressed: _pick,
                     child: Text(pdf == null ? 'Pick' : 'Change'),
@@ -220,13 +250,15 @@ class _SplitTabState extends State<_SplitTab> {
                 SegmentedButton<_SplitMode>(
                   segments: const [
                     ButtonSegment(
-                        value: _SplitMode.ranges,
-                        label: Text('By ranges'),
-                        icon: Icon(Icons.filter_1)),
+                      value: _SplitMode.ranges,
+                      label: Text('By ranges'),
+                      icon: Icon(Icons.filter_1),
+                    ),
                     ButtonSegment(
-                        value: _SplitMode.every,
-                        label: Text('Every N'),
-                        icon: Icon(Icons.content_cut)),
+                      value: _SplitMode.every,
+                      label: Text('Every N'),
+                      icon: Icon(Icons.content_cut),
+                    ),
                   ],
                   selected: {_mode},
                   onSelectionChanged: (s) => setState(() => _mode = s.first),
@@ -284,10 +316,13 @@ class _BottomBar extends StatelessWidget {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
-            for (final c in children) Expanded(child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: c,
-            )),
+            for (final c in children)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: c,
+                ),
+              ),
           ],
         ),
       ),

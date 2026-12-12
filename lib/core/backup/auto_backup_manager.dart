@@ -87,9 +87,11 @@ class AutoBackupManager {
     SettingsProvider settings, {
     required String scope,
     required bool Function() isSessionCurrent,
+    bool force = false,
   }) async {
     if (_isRunning ||
         settings.cloudBackupSchedule == 'none' ||
+        (!force && !settings.isCloudBackupDueFor(scope)) ||
         !isSessionCurrent()) {
       return;
     }

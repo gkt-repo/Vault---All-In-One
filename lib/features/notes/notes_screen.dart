@@ -270,6 +270,13 @@ class _NoteEditorState extends State<_NoteEditor> {
   late final Note _n = widget.note;
   bool _deleted = false;
 
+  @override
+  void dispose() {
+    _title.dispose();
+    _body.dispose();
+    super.dispose();
+  }
+
   Future<void> _save() async {
     // Don't resurrect a note the user just deleted.
     if (_deleted) return;
@@ -311,7 +318,20 @@ class _NoteEditorState extends State<_NoteEditor> {
             ),
             IconButton(
               icon: Icon(_n.locked ? Icons.lock : Icons.lock_open),
-              onPressed: () => setState(() => _n.locked = !_n.locked),
+              onPressed: () async {
+                if (!_n.locked && !await PinLock.instance.isSet()) {
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Set an app PIN in Settings before locking notes',
+                      ),
+                    ),
+                  );
+                  return;
+                }
+                if (mounted) setState(() => _n.locked = !_n.locked);
+              },
             ),
             PopupMenuButton<String>(
               onSelected: (v) async {

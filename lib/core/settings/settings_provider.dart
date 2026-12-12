@@ -130,6 +130,16 @@ class SettingsProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> clearCloudBackup(String scope) async {
+    await _prefs.remove('$_kLastCloudBackupMs.$scope');
+    notifyListeners();
+  }
+
+  static Future<void> removeCloudBackup(String scope) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('$_kLastCloudBackupMs.$scope');
+  }
+
   /// Returns true if a scheduled cloud backup is due.
   bool get isCloudBackupDue => isCloudBackupDueFor(_backupScope);
 

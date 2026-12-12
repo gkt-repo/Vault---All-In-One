@@ -19,6 +19,7 @@ import '../../core/vault/picker_guard.dart';
 import '../../core/vault/pin_lock.dart';
 import '../../core/vault/vault_manager.dart';
 import '../../core/vault/vault_session.dart';
+import '../../core/widgets/pin_prompt.dart';
 import '../registry.dart';
 import 'home_order_provider.dart';
 
@@ -176,9 +177,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
-        color: isDark ? scheme.surfaceContainerLow : scheme.surface,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.5)),
         boxShadow: isDark
             ? []
             : [
@@ -189,7 +188,15 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                 ),
               ],
       ),
-      child: Column(children: children),
+      child: Material(
+        color: isDark ? scheme.surfaceContainerLow : scheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(children: children),
+      ),
     );
   }
 
@@ -346,7 +353,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               ),
               const SizedBox(height: 4),
               Text(
-                '${FeatureRegistry.all.length} tools • Version 2.0.0',
+                '${FeatureRegistry.all.length} tools • Version 3.0.0',
                 style: GoogleFonts.inter(
                   fontSize: 12,
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -390,6 +397,8 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             ),
             _settingsDivider(),
             const _AppLockSection(),
+            _settingsDivider(),
+            const _AppPinSection(),
 
             Builder(
               builder: (context) {
@@ -493,33 +502,36 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _sectionHeader('Danger Zone'),
-                Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 16),
-                  decoration: BoxDecoration(
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Material(
                     color: isDark
                         ? scheme.errorContainer.withValues(alpha: 0.2)
                         : scheme.errorContainer.withValues(alpha: 0.5),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: scheme.error.withValues(alpha: 0.3),
-                    ),
-                  ),
-                  child: ListTile(
-                    leading: Icon(
-                      Icons.delete_forever_rounded,
-                      color: scheme.error,
-                    ),
-                    title: Text(
-                      'Delete this space permanently',
-                      style: TextStyle(
-                        color: scheme.error,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(20),
+                      side: BorderSide(
+                        color: scheme.error.withValues(alpha: 0.3),
+                      ),
                     ),
-                    onTap: () => _deleteSpace(context),
+                    clipBehavior: Clip.antiAlias,
+                    child: ListTile(
+                      leading: Icon(
+                        Icons.delete_forever_rounded,
+                        color: scheme.error,
+                      ),
+                      title: Text(
+                        'Delete this space permanently',
+                        style: TextStyle(
+                          color: scheme.error,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      onTap: () => _deleteSpace(context),
+                    ),
                   ),
                 ),
               ],
@@ -536,7 +548,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     final session = context.watch<VaultSession>();
     final settings = context.watch<SettingsProvider>();
     final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     if (session.isGuest) {
       return Center(
@@ -609,7 +620,9 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                     trailing: const Icon(Icons.chevron_right_rounded, size: 20),
                     onTap: () async {
                       try {
-                        await CloudBackupService.signIn();
+                        await PickerGuard.run(
+                          () => CloudBackupService.signIn(),
+                        );
                       } catch (e) {
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
@@ -745,9 +758,12 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                         );
                         if (confirm != true) return;
                         try {
+                          final scope = await AutoBackupManager.backupId();
                           await CloudBackupService.deleteOldBackups(
                             keepCount: 0,
+                            backupId: scope,
                           );
+                          await settings.clearCloudBackup(scope);
                           messenger.showSnackBar(
                             const SnackBar(
                               content: Text('Cloud backup deleted'),
@@ -855,29 +871,30 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       builder: (context) => SimpleDialog(
         title: const Text('Backup Schedule'),
         children: [
-          RadioListTile<String>(
-            title: const Text('Off'),
-            value: 'none',
+          RadioGroup<String>(
             groupValue: settings.cloudBackupSchedule,
             onChanged: (val) => Navigator.pop(context, val),
-          ),
-          RadioListTile<String>(
-            title: const Text('Daily'),
-            value: 'daily',
-            groupValue: settings.cloudBackupSchedule,
-            onChanged: (val) => Navigator.pop(context, val),
-          ),
-          RadioListTile<String>(
-            title: const Text('Weekly'),
-            value: 'weekly',
-            groupValue: settings.cloudBackupSchedule,
-            onChanged: (val) => Navigator.pop(context, val),
-          ),
-          RadioListTile<String>(
-            title: const Text('Monthly'),
-            value: 'monthly',
-            groupValue: settings.cloudBackupSchedule,
-            onChanged: (val) => Navigator.pop(context, val),
+            child: const Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                RadioListTile<String>(
+                  title: Text('Off'),
+                  value: 'none',
+                ),
+                RadioListTile<String>(
+                  title: Text('Daily'),
+                  value: 'daily',
+                ),
+                RadioListTile<String>(
+                  title: Text('Weekly'),
+                  value: 'weekly',
+                ),
+                RadioListTile<String>(
+                  title: Text('Monthly'),
+                  value: 'monthly',
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -910,12 +927,14 @@ class _SettingsSheetState extends State<_SettingsSheet> {
           if (!session.isGuest) {
             final key = session.masterKey;
             final scope = await AutoBackupManager.backupId();
-            if (!session.isUnlocked || !identical(session.masterKey, key))
+            if (!session.isUnlocked || !identical(session.masterKey, key)) {
               return;
+            }
             settings.activateBackupScope(scope);
             await AutoBackupManager.checkAndRun(
               settings,
               scope: scope,
+              force: true,
               isSessionCurrent: () =>
                   session.isUnlocked &&
                   !session.isGuest &&
@@ -938,289 +957,97 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     bool currentlyNoAuth,
   ) async {
     final manager = context.read<VaultManager>();
-    final session = context.read<VaultSession>();
     final messenger = ScaffoldMessenger.of(context);
     final theme = Theme.of(context);
 
-    if (currentlyNoAuth) {
-      // Prompt for password before disabling auto-unlock to ensure the user
-      // remembers it. Otherwise, they might be locked out on the next launch.
-      final password = await showDialog<String>(
-        context: context,
-        builder: (context) {
-          final ctrl = TextEditingController();
-          bool error = false;
-          return StatefulBuilder(
-            builder: (context, setState) {
-              return AlertDialog(
-                title: const Text('Require Authentication'),
-                content: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'You will need your password and fingerprint to open this space next time.\n\n'
-                      'Enter your password now to confirm you remember it.',
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: ctrl,
-                      obscureText: true,
-                      autofocus: true,
-                      decoration: InputDecoration(
-                        labelText: 'Password',
-                        errorText: error ? 'Incorrect password' : null,
-                      ),
-                    ),
-                  ],
+    final result = await showDialog<Object?>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _PasswordConfirmDialog(
+        title: currentlyNoAuth
+            ? 'Require Authentication'
+            : 'Skip Authentication',
+        labelText: currentlyNoAuth ? 'Password' : 'Enter password to confirm',
+        confirmLabel: currentlyNoAuth ? 'Confirm' : 'Enable',
+        body: currentlyNoAuth
+            ? const Text(
+                'You will need your password and fingerprint to open this space next time.\n\n'
+                'Enter your password now to confirm you remember it.',
+              )
+            : Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.errorContainer.withValues(
+                    alpha: 0.5,
+                  ),
+                  borderRadius: BorderRadius.circular(12),
                 ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('Cancel'),
-                  ),
-                  FilledButton(
-                    onPressed: () async {
-                      final pw = ctrl.text;
-                      if (pw.isEmpty) return;
-                      if (!await manager.verifyPassword(pw)) {
-                        setState(() => error = true);
-                        return;
-                      }
-                      if (context.mounted) Navigator.pop(context, pw);
-                    },
-                    child: const Text('Confirm'),
-                  ),
-                ],
-              );
-            },
-          );
-        },
-      );
-      if (password == null || !context.mounted) return;
-      try {
-        await manager.disableNoAuthentication(password);
-      } catch (e) {
-        messenger.showSnackBar(
-          SnackBar(content: Text('Could not disable auto-unlock: $e')),
-        );
-      }
-    } else {
-      // Enabling no-auth requires biometric confirmation and the vault password.
-      final password = await showDialog<String>(
-        context: context,
-        builder: (context) {
-          final ctrl = TextEditingController();
-          bool error = false;
-          return StatefulBuilder(
-            builder: (context, setState) {
-              return AlertDialog(
-                title: const Text('Skip Authentication'),
-                content: Column(
-                  mainAxisSize: MainAxisSize.min,
+                child: Row(
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.errorContainer.withValues(
-                          alpha: 0.5,
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      color: theme.colorScheme.onErrorContainer,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'Anyone with access to this device will be able to open this space without a password or fingerprint.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onErrorContainer,
                         ),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.warning_amber_rounded,
-                            color: theme.colorScheme.onErrorContainer,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              'Anyone with access to this device will be able to open this space without a password or fingerprint.',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onErrorContainer,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: ctrl,
-                      obscureText: true,
-                      autofocus: true,
-                      decoration: InputDecoration(
-                        labelText: 'Enter password to confirm',
-                        errorText: error ? 'Incorrect password' : null,
                       ),
                     ),
                   ],
                 ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('Cancel'),
-                  ),
-                  FilledButton(
-                    onPressed: () async {
-                      final pw = ctrl.text;
-                      if (pw.isEmpty) return;
-                      if (!await manager.verifyPassword(pw)) {
-                        setState(() => error = true);
-                        return;
-                      }
-                      if (context.mounted) Navigator.pop(context, pw);
-                    },
-                    child: const Text('Enable'),
-                  ),
-                ],
-              );
-            },
-          );
-        },
-      );
-      if (password == null || !context.mounted) return;
-      try {
-        await manager.enableNoAuthentication(password);
-      } on BiometricException {
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Fingerprint check failed. Check your system security settings.',
-            ),
+              ),
+        onConfirm: (pw) => currentlyNoAuth
+            ? manager.disableNoAuthentication(pw)
+            : manager.enableNoAuthentication(pw),
+      ),
+    );
+    if (!context.mounted) return;
+    if (result == true) {
+      if (mounted) setState(() {});
+      return;
+    }
+    if (result is BiometricException) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Fingerprint check failed. Check your system security settings.',
           ),
-        );
-      } catch (e) {
-        messenger.showSnackBar(
-          SnackBar(content: Text('Could not enable auto-unlock: $e')),
-        );
-      }
+        ),
+      );
+    } else if (result != null) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            currentlyNoAuth
+                ? 'Could not disable auto-unlock: $result'
+                : 'Could not enable auto-unlock: $result',
+          ),
+        ),
+      );
     }
   }
 
   Future<void> _changePassword(BuildContext context) async {
     final manager = context.read<VaultManager>();
-    final session = context.read<VaultSession>();
     final messenger = ScaffoldMessenger.of(context);
-    final theme = Theme.of(context);
 
-    // Get old password and a new confirmed password via a dialog
-    final result = await showDialog<List<String>>(
+    final result = await showDialog<Object?>(
       context: context,
       barrierDismissible: false,
-      builder: (context) {
-        final oldCtrl = TextEditingController();
-        final newCtrl = TextEditingController();
-        final confirmCtrl = TextEditingController();
-        String? error;
-        bool busy = false;
-
-        return StatefulBuilder(
-          builder: (context, setState) {
-            return AlertDialog(
-              title: const Text('Change Password'),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextField(
-                      controller: oldCtrl,
-                      obscureText: true,
-                      autofocus: true,
-                      enabled: !busy,
-                      decoration: const InputDecoration(
-                        labelText: 'Current password',
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: newCtrl,
-                      obscureText: true,
-                      enabled: !busy,
-                      decoration: const InputDecoration(
-                        labelText: 'New password',
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: confirmCtrl,
-                      obscureText: true,
-                      enabled: !busy,
-                      decoration: const InputDecoration(
-                        labelText: 'Confirm new password',
-                      ),
-                    ),
-                    if (error != null) ...[
-                      const SizedBox(height: 16),
-                      Text(
-                        error!,
-                        style: TextStyle(color: theme.colorScheme.error),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: busy ? null : () => Navigator.pop(context),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  onPressed: busy
-                      ? null
-                      : () async {
-                          final oldPw = oldCtrl.text;
-                          final newPw = newCtrl.text;
-                          if (oldPw.isEmpty || newPw.isEmpty) {
-                            setState(() => error = 'Enter all fields');
-                            return;
-                          }
-                          if (newPw != confirmCtrl.text) {
-                            setState(
-                              () => error = 'New passwords do not match',
-                            );
-                            return;
-                          }
-                          setState(() {
-                            busy = true;
-                            error = null;
-                          });
-                          if (!await manager.verifyPassword(oldPw)) {
-                            setState(() {
-                              busy = false;
-                              error = 'Incorrect current password';
-                            });
-                            return;
-                          }
-                          if (context.mounted) {
-                            Navigator.pop(context, [oldPw, newPw]);
-                          }
-                        },
-                  child: busy
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text('Change'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      builder: (_) => _ChangePasswordDialog(manager: manager),
     );
-
-    if (result == null || result.length != 2 || !context.mounted) return;
-    try {
-      await manager.changePassword(result[0], result[1]);
+    if (!context.mounted || result == null) return;
+    if (result == true) {
       messenger.showSnackBar(
         const SnackBar(content: Text('Password changed successfully')),
       );
-    } catch (e) {
+    } else {
       messenger.showSnackBar(
-        SnackBar(content: Text('Failed to change password: $e')),
+        SnackBar(content: Text('Failed to change password: $result')),
       );
     }
   }
@@ -1232,74 +1059,45 @@ class _SettingsSheetState extends State<_SettingsSheet> {
 
   Future<void> _deleteSpace(BuildContext context) async {
     final manager = context.read<VaultManager>();
-    final session = context.read<VaultSession>();
     final messenger = ScaffoldMessenger.of(context);
     final theme = Theme.of(context);
 
-    final password = await showDialog<String>(
+    final result = await showDialog<Object?>(
       context: context,
-      builder: (context) {
-        final ctrl = TextEditingController();
-        bool error = false;
-        return StatefulBuilder(
-          builder: (context, setState) {
-            return AlertDialog(
-              title: const Text('Delete Space?'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'This will permanently delete the current space and ALL its data '
-                    '(notes, expenses, passwords, etc.). This cannot be undone.',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.error,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: ctrl,
-                    obscureText: true,
-                    autofocus: true,
-                    decoration: InputDecoration(
-                      labelText: 'Enter password to confirm',
-                      errorText: error ? 'Incorrect password' : null,
-                    ),
-                  ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: theme.colorScheme.error,
-                  ),
-                  onPressed: () async {
-                    final pw = ctrl.text;
-                    if (pw.isEmpty) return;
-                    if (!await manager.verifyPassword(pw)) {
-                      setState(() => error = true);
-                      return;
-                    }
-                    if (context.mounted) Navigator.pop(context, pw);
-                  },
-                  child: const Text('Delete Permanently'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      barrierDismissible: false,
+      builder: (_) => _PasswordConfirmDialog(
+        title: 'Delete Space?',
+        labelText: 'Enter password to confirm',
+        confirmLabel: 'Delete Permanently',
+        confirmColor: theme.colorScheme.error,
+        body: Text(
+          'This will permanently delete the current space and ALL its data '
+          '(notes, expenses, passwords, etc.). This cannot be undone.',
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.error,
+          ),
+        ),
+        onConfirm: (pw) async {
+          if (!await manager.verifyPassword(pw)) {
+            throw VaultException('Incorrect password');
+          }
+        },
+      ),
     );
 
-    if (password == null || !context.mounted) return;
+    if (result != true || !context.mounted) {
+      if (result != null && result != true && context.mounted) {
+        messenger.showSnackBar(
+          SnackBar(content: Text('Could not verify space: $result')),
+        );
+      }
+      return;
+    }
 
     try {
       await manager.deleteCurrentSpace();
       // Navigation back to AuthGate is handled automatically because
-      // deleteSpace calls session.lock(), which triggers the root listener.
+      // deleteCurrentSpace calls session.lock(), which triggers the root listener.
     } catch (e) {
       messenger.showSnackBar(
         SnackBar(content: Text('Could not delete space: $e')),
@@ -1313,40 +1111,10 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     BuildContext context,
     String title,
     String message,
-  ) async {
+  ) {
     return showDialog<String>(
       context: context,
-      builder: (context) {
-        final ctrl = TextEditingController();
-        return AlertDialog(
-          title: Text(title),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(message),
-              const SizedBox(height: 16),
-              TextField(
-                controller: ctrl,
-                obscureText: true,
-                autofocus: true,
-                decoration: const InputDecoration(labelText: 'Password'),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (ctrl.text.isNotEmpty) Navigator.pop(context, ctrl.text);
-              },
-              child: const Text('OK'),
-            ),
-          ],
-        );
-      },
+      builder: (_) => _BackupPasswordDialog(title: title, message: message),
     );
   }
 
@@ -1361,10 +1129,12 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     try {
       final file = await BackupService.export(password);
       final date = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
-      final result = await Share.shareXFiles(
-        [XFile(file.path, mimeType: 'application/octet-stream')],
-        subject: 'Vault_Backup_$date.aio',
-        text: 'Encrypted Vault Backup',
+      final result = await PickerGuard.run(
+        () => Share.shareXFiles(
+          [XFile(file.path, mimeType: 'application/octet-stream')],
+          subject: 'CampusVault_Backup_$date.aio',
+          text: 'Encrypted Vault Backup',
+        ),
       );
       if (result.status == ShareResultStatus.success) {
         messenger.showSnackBar(
@@ -1379,8 +1149,11 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   Future<void> _importLocalBackup(BuildContext context) async {
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final result = await FilePicker.platform.pickFiles(type: FileType.any);
+      final result = await PickerGuard.run(
+        () => FilePicker.platform.pickFiles(type: FileType.any),
+      );
       if (result == null || result.files.single.path == null) return;
+      if (!context.mounted) return;
       final file = File(result.files.single.path!);
       await _promptAndRestoreBackup(context, file);
     } catch (e) {
@@ -1437,128 +1210,606 @@ class _SettingsSheetState extends State<_SettingsSheet> {
 
   Future<void> _runCloudRestore(BuildContext context) async {
     final messenger = ScaffoldMessenger.of(context);
+    File? tempFile;
+    var loadingVisible = false;
     try {
       showDialog(
         context: context,
         barrierDismissible: false,
         builder: (_) => const Center(child: CircularProgressIndicator()),
       );
+      loadingVisible = true;
       final backups = await CloudBackupService.listBackups();
       if (backups.isEmpty) {
-        if (context.mounted) Navigator.pop(context);
+        if (context.mounted && loadingVisible) {
+          loadingVisible = false;
+          Navigator.pop(context);
+        }
         messenger.showSnackBar(
           const SnackBar(content: Text('No cloud backup found to restore')),
         );
         return;
       }
       final bytes = await CloudBackupService.download(backups.first.fileId);
-      if (context.mounted) Navigator.pop(context); // pop loading
+      if (context.mounted && loadingVisible) {
+        loadingVisible = false;
+        Navigator.pop(context); // pop loading
+      }
 
       final tempDir = await getTemporaryDirectory();
-      final file = File('${tempDir.path}/cloud_restore.aio');
-      await file.writeAsBytes(bytes);
+      tempFile = File('${tempDir.path}/cloud_restore.aio');
+      await tempFile.writeAsBytes(bytes);
 
       if (context.mounted) {
-        await _promptAndRestoreBackup(context, file);
+        await _promptAndRestoreBackup(context, tempFile);
       }
     } catch (e) {
-      if (context.mounted) Navigator.pop(context); // pop loading
+      if (context.mounted && loadingVisible) Navigator.pop(context);
       messenger.showSnackBar(SnackBar(content: Text('Restore failed: $e')));
+    } finally {
+      if (tempFile != null && await tempFile.exists()) {
+        try {
+          await tempFile.delete();
+        } catch (_) {}
+      }
     }
   }
 
   Future<void> _promptAndRestoreBackup(BuildContext context, File file) async {
     final messenger = ScaffoldMessenger.of(context);
-    await showDialog<void>(
+    final res = await showDialog<RestoreResult>(
       context: context,
       barrierDismissible: false,
-      builder: (context) {
-        final ctrl = TextEditingController();
-        String? errorText;
-        bool isRestoring = false;
+      builder: (_) => _RestoreBackupDialog(file: file),
+    );
+    if (res != null && context.mounted) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Restored ${res.rowsMerged} records and ${res.mediaRestored} media files successfully',
+          ),
+        ),
+      );
+    }
+  }
+}
 
-        return StatefulBuilder(
-          builder: (context, setState) {
-            return AlertDialog(
-              title: const Text('Restore Backup'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    'Restoring will merge the backup into your current space.\n\n'
-                    'Enter the password that was used when this backup was created.',
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: ctrl,
-                    obscureText: true,
-                    autofocus: true,
-                    enabled: !isRestoring,
-                    decoration: InputDecoration(
-                      labelText: 'Backup password',
-                      errorText: errorText,
-                    ),
-                  ),
-                ],
+class _PasswordConfirmDialog extends StatefulWidget {
+  const _PasswordConfirmDialog({
+    required this.title,
+    required this.labelText,
+    required this.confirmLabel,
+    required this.body,
+    required this.onConfirm,
+    this.confirmColor,
+  });
+
+  final String title;
+  final String labelText;
+  final String confirmLabel;
+  final Widget body;
+  final Color? confirmColor;
+  final Future<void> Function(String password) onConfirm;
+
+  @override
+  State<_PasswordConfirmDialog> createState() => _PasswordConfirmDialogState();
+}
+
+class _PasswordConfirmDialogState extends State<_PasswordConfirmDialog> {
+  final _ctrl = TextEditingController();
+  String? _error;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_busy) return;
+    final pw = _ctrl.text;
+    if (pw.isEmpty) {
+      setState(() => _error = 'Enter your password');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.onConfirm(pw);
+      if (mounted) Navigator.pop(context, true);
+    } on VaultException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.message;
+      });
+    } catch (e) {
+      if (mounted) Navigator.pop(context, e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            widget.body,
+            const SizedBox(height: 16),
+            TextField(
+              controller: _ctrl,
+              obscureText: true,
+              autofocus: true,
+              enabled: !_busy,
+              onSubmitted: (_) => _submit(),
+              decoration: InputDecoration(
+                labelText: widget.labelText,
+                errorText: _error,
               ),
-              actions: [
-                TextButton(
-                  onPressed: isRestoring ? null : () => Navigator.pop(context),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  onPressed: isRestoring
-                      ? null
-                      : () async {
-                          final pw = ctrl.text;
-                          if (pw.isEmpty) return;
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: widget.confirmColor == null
+              ? null
+              : FilledButton.styleFrom(backgroundColor: widget.confirmColor),
+          onPressed: _busy ? null : _submit,
+          child: _busy
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Text(widget.confirmLabel),
+        ),
+      ],
+    );
+  }
+}
 
-                          setState(() {
-                            isRestoring = true;
-                            errorText = null;
-                          });
+class _ChangePasswordDialog extends StatefulWidget {
+  const _ChangePasswordDialog({required this.manager});
+  final VaultManager manager;
 
-                          try {
-                            final bytes = await file.readAsBytes();
-                            final res = await BackupService.restore(bytes, pw);
-                            if (context.mounted) {
-                              Navigator.pop(context);
-                              messenger.showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'Restored ${res.rowsMerged} records and ${res.mediaRestored} media files successfully',
-                                  ),
-                                ),
-                              );
-                            }
-                          } catch (e) {
-                            if (context.mounted) {
-                              setState(() {
-                                isRestoring = false;
-                                if (e is BackupException &&
-                                    e.message.contains('Wrong passphrase')) {
-                                  errorText =
-                                      'Incorrect password, please try again';
-                                } else {
-                                  errorText = e.toString();
-                                }
-                              });
-                            }
-                          }
-                        },
-                  child: isRestoring
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text('Restore'),
-                ),
-              ],
-            );
+  @override
+  State<_ChangePasswordDialog> createState() => _ChangePasswordDialogState();
+}
+
+class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
+  final _oldCtrl = TextEditingController();
+  final _newCtrl = TextEditingController();
+  final _confirmCtrl = TextEditingController();
+  String? _error;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _oldCtrl.dispose();
+    _newCtrl.dispose();
+    _confirmCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_busy) return;
+    final oldPw = _oldCtrl.text;
+    final newPw = _newCtrl.text;
+    if (oldPw.isEmpty || newPw.isEmpty) {
+      setState(() => _error = 'Enter all fields');
+      return;
+    }
+    if (newPw != _confirmCtrl.text) {
+      setState(() => _error = 'New passwords do not match');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.manager.changePassword(oldPw, newPw);
+      if (mounted) Navigator.pop(context, true);
+    } on VaultException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.message;
+      });
+    } catch (e) {
+      if (mounted) Navigator.pop(context, e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: const Text('Change Password'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _oldCtrl,
+              obscureText: true,
+              autofocus: true,
+              enabled: !_busy,
+              decoration: const InputDecoration(labelText: 'Current password'),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _newCtrl,
+              obscureText: true,
+              enabled: !_busy,
+              decoration: const InputDecoration(labelText: 'New password'),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _confirmCtrl,
+              obscureText: true,
+              enabled: !_busy,
+              onSubmitted: (_) => _submit(),
+              decoration: const InputDecoration(
+                labelText: 'Confirm new password',
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 16),
+              Text(
+                _error!,
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _submit,
+          child: _busy
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Change'),
+        ),
+      ],
+    );
+  }
+}
+
+class _BackupPasswordDialog extends StatefulWidget {
+  const _BackupPasswordDialog({required this.title, required this.message});
+  final String title;
+  final String message;
+
+  @override
+  State<_BackupPasswordDialog> createState() => _BackupPasswordDialogState();
+}
+
+class _BackupPasswordDialogState extends State<_BackupPasswordDialog> {
+  final _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(widget.message),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _ctrl,
+            obscureText: true,
+            autofocus: true,
+            onSubmitted: (_) {
+              if (_ctrl.text.isNotEmpty) Navigator.pop(context, _ctrl.text);
+            },
+            decoration: const InputDecoration(labelText: 'Password'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (_ctrl.text.isNotEmpty) Navigator.pop(context, _ctrl.text);
           },
+          child: const Text('OK'),
+        ),
+      ],
+    );
+  }
+}
+
+class _RestoreBackupDialog extends StatefulWidget {
+  const _RestoreBackupDialog({required this.file});
+  final File file;
+
+  @override
+  State<_RestoreBackupDialog> createState() => _RestoreBackupDialogState();
+}
+
+class _RestoreBackupDialogState extends State<_RestoreBackupDialog> {
+  final _ctrl = TextEditingController();
+  String? _errorText;
+  bool _isRestoring = false;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _restore() async {
+    final pw = _ctrl.text;
+    if (pw.isEmpty || _isRestoring) return;
+    setState(() {
+      _isRestoring = true;
+      _errorText = null;
+    });
+    try {
+      final bytes = await widget.file.readAsBytes();
+      final res = await BackupService.restore(bytes, pw);
+      if (mounted) Navigator.pop(context, res);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isRestoring = false;
+        if (e is BackupException && e.message.contains('Wrong passphrase')) {
+          _errorText = 'Incorrect password, please try again';
+        } else {
+          _errorText = e.toString();
+        }
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Restore Backup'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'Restoring will merge the backup into your current space.\n\n'
+            'Enter the password that was used when this backup was created.',
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _ctrl,
+            obscureText: true,
+            autofocus: true,
+            enabled: !_isRestoring,
+            onSubmitted: (_) => _restore(),
+            decoration: InputDecoration(
+              labelText: 'Backup password',
+              errorText: _errorText,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isRestoring ? null : () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _isRestoring ? null : _restore,
+          child: _isRestoring
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Restore'),
+        ),
+      ],
+    );
+  }
+}
+
+class _AppPinSection extends StatefulWidget {
+  const _AppPinSection();
+
+  @override
+  State<_AppPinSection> createState() => _AppPinSectionState();
+}
+
+class _AppPinSectionState extends State<_AppPinSection> {
+  Future<void> _configurePin() async {
+    final isSet = await PinLock.instance.isSet();
+    if (!mounted) return;
+    if (isSet) {
+      final verified = await promptForPin(context, title: 'Enter current PIN');
+      if (!verified || !mounted) return;
+    }
+    final changed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _SetAppPinDialog(hasExisting: isSet),
+    );
+    if (changed == true && mounted) {
+      setState(() {});
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<bool>(
+      future: PinLock.instance.isSet(),
+      builder: (context, snapshot) {
+        final isSet = snapshot.data ?? false;
+        return ListTile(
+          leading: Icon(isSet ? Icons.pin_rounded : Icons.pin_outlined),
+          title: const Text('App PIN'),
+          subtitle: Text(
+            isSet
+                ? 'Set for locked notes & Private Vault'
+                : 'Required to lock notes or Private Vault',
+          ),
+          trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+          onTap: _configurePin,
         );
       },
+    );
+  }
+}
+
+class _SetAppPinDialog extends StatefulWidget {
+  const _SetAppPinDialog({required this.hasExisting});
+  final bool hasExisting;
+
+  @override
+  State<_SetAppPinDialog> createState() => _SetAppPinDialogState();
+}
+
+class _SetAppPinDialogState extends State<_SetAppPinDialog> {
+  final _pinCtrl = TextEditingController();
+  final _confirmCtrl = TextEditingController();
+  String? _error;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _pinCtrl.dispose();
+    _confirmCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_busy) return;
+    final pin = _pinCtrl.text.trim();
+    if (pin.length < 4) {
+      setState(() => _error = 'Enter at least 4 digits');
+      return;
+    }
+    if (pin != _confirmCtrl.text.trim()) {
+      setState(() => _error = 'PINs do not match');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await PinLock.instance.setPin(pin);
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = 'Could not save PIN: $e';
+      });
+    }
+  }
+
+  Future<void> _remove() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await PinLock.instance.disable();
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = 'Could not remove PIN: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: Text(widget.hasExisting ? 'Update App PIN' : 'Set App PIN'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _pinCtrl,
+              obscureText: true,
+              keyboardType: TextInputType.number,
+              autofocus: true,
+              enabled: !_busy,
+              decoration: const InputDecoration(labelText: 'New PIN'),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _confirmCtrl,
+              obscureText: true,
+              keyboardType: TextInputType.number,
+              enabled: !_busy,
+              onSubmitted: (_) => _save(),
+              decoration: const InputDecoration(labelText: 'Confirm PIN'),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 16),
+              Text(
+                _error!,
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        if (widget.hasExisting)
+          TextButton(
+            onPressed: _busy ? null : _remove,
+            child: Text(
+              'Remove PIN',
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+          ),
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _save,
+          child: _busy
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Save'),
+        ),
+      ],
     );
   }
 }
@@ -1578,7 +1829,7 @@ class _AppLockSectionState extends State<_AppLockSection> {
     return FutureBuilder<int>(
       future: LockSettings.idleMinutes(),
       builder: (context, snapshot) {
-        final minutes = snapshot.data ?? 0;
+        final minutes = snapshot.data ?? LockSettings.defaultIdleMinutes;
         return ListTile(
           leading: const Icon(Icons.timer_rounded),
           title: const Text('Auto-lock timer'),
@@ -1595,36 +1846,40 @@ class _AppLockSectionState extends State<_AppLockSection> {
   }
 
   Future<void> _pickTimeout(BuildContext context, int current) async {
-    // Only lock when app is fully backgrounded (paused)
     const options = {
       0: 'Only when backgrounded',
       1: 'After 1 minute',
       5: 'After 5 minutes',
       15: 'After 15 minutes',
+      30: 'After 30 minutes',
     };
 
     final selected = await showModalBottomSheet<int>(
       context: context,
-      builder: (context) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(
-              'Auto-lock timeout',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  'Auto-lock timeout',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+              for (final entry in options.entries)
+                ListTile(
+                  title: Text(entry.value),
+                  trailing: current == entry.key
+                      ? const Icon(Icons.check_rounded)
+                      : null,
+                  onTap: () => Navigator.pop(context, entry.key),
+                ),
+              const SizedBox(height: 16),
+            ],
           ),
-          for (final entry in options.entries)
-            ListTile(
-              title: Text(entry.value),
-              trailing: current == entry.key
-                  ? const Icon(Icons.check_rounded)
-                  : null,
-              onTap: () => Navigator.pop(context, entry.key),
-            ),
-          const SizedBox(height: 16),
-        ],
+        ),
       ),
     );
 

@@ -7,6 +7,7 @@ import 'package:reorderable_grid_view/reorderable_grid_view.dart'
     show ReorderableGridView;
 
 import '../../core/shortcuts/feature_shortcut_controller.dart';
+import '../../core/vault/vault_session.dart';
 import '../../core/widgets/keep_alive_page.dart';
 import '../registry.dart';
 import 'home_order_provider.dart';
@@ -37,6 +38,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _searchController.dispose();
     _searchFocus.dispose();
     _favoritesOnly.dispose();
+    _isScrolled.dispose();
     super.dispose();
   }
 
@@ -62,12 +64,9 @@ class _HomeScreenState extends State<HomeScreen> {
       if (feature == null) return;
       _openingPendingFeature = true;
       Future.delayed(const Duration(milliseconds: 650), () {
-        if (!mounted) {
-          _openingPendingFeature = false;
-          return;
-        }
-        _openFeature(context, feature);
         _openingPendingFeature = false;
+        if (!mounted || !context.read<VaultSession>().isUnlocked) return;
+        _openFeature(context, feature);
       });
     });
   }
@@ -123,7 +122,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   valueListenable: _isScrolled,
                   builder: (context, isScrolled, _) {
                     return Container(
-                      height: 132,
+                      constraints: const BoxConstraints(minHeight: 132),
                       decoration: BoxDecoration(
                         color: Theme.of(context).colorScheme.surface.withValues(
                           alpha: 0.75,
@@ -427,7 +426,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ],
                   ).createShader(bounds),
                   child: Text(
-                    'Vault',
+                    'CampusVault',
                     style: theme.textTheme.headlineMedium?.copyWith(
                       fontWeight: FontWeight.w800,
                       color: Colors.white,
@@ -907,7 +906,7 @@ class _FavoriteCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (feature.badge != null) feature.badge!(),
+                if (!editing && feature.badge != null) feature.badge!(),
                 const SizedBox(width: 8),
                 editing
                     ? Row(

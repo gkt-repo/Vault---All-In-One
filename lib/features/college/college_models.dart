@@ -116,7 +116,7 @@ const nitHamirpur = College(
   ],
   resultRoute: CollegeResultRoute(
     officialUrl: 'http://results.nith.ac.in/',
-    validPrefixes: ['18', '19', '20', '21', '22', '23', '24', '25'],
+    validPrefixes: ['18', '19', '20', '21', '22', '23', '24', '25', '26', '27'],
   ),
 );
 

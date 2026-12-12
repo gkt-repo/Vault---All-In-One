@@ -17,3 +17,19 @@
 # flutter_local_notifications
 -keep class com.dexterous.flutterlocalnotifications.** { *; }
 -keep class androidx.core.app.NotificationCompat** { *; }
+
+# The notification plugin restores scheduled reminders with Gson TypeToken.
+# Keep both ends of its generic signature in R8 full mode, including the base
+# class, so the boot/update receiver can deserialize reminders without crashing.
+-keepattributes Signature
+-keep,allowobfuscation class com.google.gson.reflect.TypeToken
+-keep,allowobfuscation class * extends com.google.gson.reflect.TypeToken
+
+# Room creates WorkManager's generated database through reflection during
+# AndroidX Startup, before Flutter runs. R8 full mode can remove the no-argument
+# constructor even when Room's consumer rules retain the database class.
+# Without this, release launches fail with:
+# NoSuchMethodException: androidx.work.impl.WorkDatabase_Impl.<init> []
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}

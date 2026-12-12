@@ -166,7 +166,7 @@ class BackupService {
 
     final stamp = DateTime.now();
     final name =
-        'AllInOne-${stamp.year}${_pad2(stamp.month)}${_pad2(stamp.day)}-${_pad2(stamp.hour)}${_pad2(stamp.minute)}-${_rand()}.$fileExtension';
+        'CampusVault-${stamp.year}${_pad2(stamp.month)}${_pad2(stamp.day)}-${_pad2(stamp.hour)}${_pad2(stamp.minute)}-${_rand()}.$fileExtension';
     final out = File(p.join(tmpDir.path, name));
     await out.writeAsBytes(w.take(), flush: true);
     return out;
@@ -200,13 +200,45 @@ class BackupService {
     } catch (_) {
       throw BackupException('Backup file is corrupt');
     }
-    final salt = _unhex(header['salt'] as String);
+    if (header['v'] != _formatVersion) {
+      throw BackupException('Unsupported backup version');
+    }
+    if (header['kdf'] != 'argon2id') {
+      throw BackupException('Unsupported backup key format');
+    }
+    final saltHex = header['salt'];
+    final mem = header['mem'];
+    final iter = header['iter'];
+    final par = header['par'];
+    if (saltHex is! String ||
+        saltHex.isEmpty ||
+        saltHex.length.isOdd ||
+        mem is! int ||
+        iter is! int ||
+        par is! int ||
+        mem < 1024 ||
+        mem > 262144 ||
+        iter < 1 ||
+        iter > 64 ||
+        par < 1 ||
+        par > 16) {
+      throw BackupException('Backup file header is corrupt');
+    }
+    final Uint8List salt;
+    try {
+      salt = _unhex(saltHex);
+    } on FormatException {
+      throw BackupException('Backup file header is corrupt');
+    }
+    if (salt.length < 8 || salt.length > 64) {
+      throw BackupException('Backup file header is corrupt');
+    }
     final keys = await _deriveKeys(
       password,
       salt,
-      memoryKib: header['mem'] as int,
-      iterations: header['iter'] as int,
-      parallelism: header['par'] as int,
+      memoryKib: mem,
+      iterations: iter,
+      parallelism: par,
     );
 
     final encDb = r.bytes(r.u32());
@@ -410,7 +442,7 @@ class _Reader {
   int _pos = 0;
 
   Uint8List bytes(int n) {
-    if (_pos + n > _data.length) {
+    if (n < 0 || _pos + n > _data.length) {
       throw BackupException('Backup file is truncated or corrupt');
     }
     final out = Uint8List.sublistView(_data, _pos, _pos + n);

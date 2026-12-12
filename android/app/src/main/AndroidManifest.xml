@@ -2,14 +2,14 @@
     xmlns:tools="http://schemas.android.com/tools">
     <!-- QR scanner -->
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- College Info only contacts the configured Firebase backend and opens
-         verified official college pages. -->
+    <!-- College Info contacts the configured NITH result backend and opens
+         verified official college pages; Cloud Backup uses Google Drive appDataFolder. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- Vault 2FA: fingerprint-bound Keystore key -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
-    <!-- Attendance daily reminder uses an exact alarm so it fires precisely at 5 PM
-         even in Doze / battery-saver mode. Other reminders (bills, events) remain inexact. -->
+    <!-- User-approved exact alarms (with automatic inexact fallback if revoked)
+         so attendance, task, rent, and borrow/lend reminders stay reliable. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
@@ -74,6 +74,14 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="https"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="http"/>
         </intent>
     </queries>
 </manifest>

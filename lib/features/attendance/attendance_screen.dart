@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/notifications/notification_service.dart';
 import '../../core/settings/settings_provider.dart';
+import '../../core/vault/picker_guard.dart';
 import '../../core/widgets/empty_state.dart';
 import '../../core/widgets/keep_alive_page.dart';
 import 'attendance_models.dart';
@@ -227,13 +228,17 @@ class _AttendanceView extends StatelessWidget {
       ),
     );
     if (source == null) return;
+    var scanningOpen = false;
     try {
-      final image = await ImagePicker().pickImage(
-        source: source,
-        imageQuality: 92,
+      final image = await PickerGuard.run(
+        () => ImagePicker().pickImage(
+          source: source,
+          imageQuality: 92,
+        ),
       );
       if (image == null || !context.mounted) return;
       _showScanning(context);
+      scanningOpen = true;
       final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
       final RecognizedText text;
       try {
@@ -245,6 +250,7 @@ class _AttendanceView extends StatelessWidget {
       }
       if (!context.mounted) return;
       Navigator.of(context, rootNavigator: true).pop();
+      scanningOpen = false;
       await _reviewSuggestions(
         context,
         p,
@@ -252,7 +258,9 @@ class _AttendanceView extends StatelessWidget {
       );
     } catch (_) {
       if (!context.mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
+      if (scanningOpen) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
@@ -370,131 +378,8 @@ class _AttendanceView extends StatelessWidget {
     BuildContext context,
     AttendanceProvider p, {
     AttSubject? existing,
-  }) async {
-    final name = TextEditingController(text: existing?.name ?? '');
-    var color = existing?.color ?? _subjectColors.first;
-    var selectedDays = List<int>.from(existing?.scheduledDays ?? []);
-
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (_) => StatefulBuilder(
-        builder: (context, setD) => AlertDialog(
-          title: Text(existing == null ? 'New subject' : 'Edit subject'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  controller: name,
-                  autofocus: true,
-                  textCapitalization: TextCapitalization.sentences,
-                  decoration:
-                      const InputDecoration(labelText: 'Subject name'),
-                ),
-                const SizedBox(height: 16),
-                // ── Colour picker ──────────────────────────────────────
-                Wrap(
-                  spacing: 8,
-                  children: _subjectColors
-                      .map(
-                        (c) => GestureDetector(
-                          onTap: () => setD(() => color = c),
-                          child: CircleAvatar(
-                            backgroundColor: Color(c),
-                            radius: 14,
-                            child: color == c
-                                ? const Icon(
-                                    Icons.check,
-                                    size: 16,
-                                    color: Colors.white,
-                                  )
-                                : null,
-                          ),
-                        ),
-                      )
-                      .toList(),
-                ),
-                const SizedBox(height: 20),
-                // ── Day picker ─────────────────────────────────────────
-                Text(
-                  'Schedule days',
-                  style: Theme.of(context).textTheme.labelLarge,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  selectedDays.isEmpty
-                      ? 'Shown every day'
-                      : 'Only on selected days',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  children: List.generate(7, (i) {
-                    final day = i + 1; // 1=Mon … 7=Sun
-                    final isSelected = selectedDays.contains(day);
-                    return FilterChip(
-                      label: Text(_dayLabels[i]),
-                      selected: isSelected,
-                      onSelected: (on) => setD(() {
-                        if (on) {
-                          selectedDays.add(day);
-                        } else {
-                          selectedDays.remove(day);
-                        }
-                      }),
-                    );
-                  }),
-                ),
-                const SizedBox(height: 4),
-                // "Clear all days" shortcut
-                if (selectedDays.isNotEmpty)
-                  TextButton.icon(
-                    onPressed: () => setD(() => selectedDays.clear()),
-                    icon: const Icon(Icons.clear_all, size: 16),
-                    label: const Text('Show every day'),
-                    style: TextButton.styleFrom(
-                      padding: EdgeInsets.zero,
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(existing == null ? 'Add' : 'Save'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (ok != true || name.text.trim().isEmpty) return;
-    if (existing == null) {
-      await p.addSubject(
-        AttSubject(
-          name: name.text.trim(),
-          color: color,
-          scheduledDays: selectedDays,
-        ),
-      );
-    } else {
-      existing
-        ..name = name.text.trim()
-        ..color = color
-        ..scheduledDays = selectedDays;
-      await p.updateSubject(existing);
-    }
-  }
+  }) =>
+      _AttendanceViewHelper.editSubject(context, p, existing: existing);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -782,124 +667,24 @@ abstract class _AttendanceViewHelper {
     AttendanceProvider p, {
     AttSubject? existing,
   }) async {
-    final name = TextEditingController(text: existing?.name ?? '');
-    var color = existing?.color ?? _subjectColors.first;
-    var selectedDays = List<int>.from(existing?.scheduledDays ?? []);
-
-    final ok = await showDialog<bool>(
+    final result = await showDialog<({String name, int color, List<int> days})>(
       context: context,
-      builder: (_) => StatefulBuilder(
-        builder: (context, setD) => AlertDialog(
-          title: Text(existing == null ? 'New subject' : 'Edit subject'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  controller: name,
-                  autofocus: true,
-                  textCapitalization: TextCapitalization.sentences,
-                  decoration:
-                      const InputDecoration(labelText: 'Subject name'),
-                ),
-                const SizedBox(height: 16),
-                Wrap(
-                  spacing: 8,
-                  children: _subjectColors
-                      .map(
-                        (c) => GestureDetector(
-                          onTap: () => setD(() => color = c),
-                          child: CircleAvatar(
-                            backgroundColor: Color(c),
-                            radius: 14,
-                            child: color == c
-                                ? const Icon(
-                                    Icons.check,
-                                    size: 16,
-                                    color: Colors.white,
-                                  )
-                                : null,
-                          ),
-                        ),
-                      )
-                      .toList(),
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  'Schedule days',
-                  style: Theme.of(context).textTheme.labelLarge,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  selectedDays.isEmpty
-                      ? 'Shown every day'
-                      : 'Only on selected days',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  children: List.generate(7, (i) {
-                    final day = i + 1;
-                    final isSelected = selectedDays.contains(day);
-                    return FilterChip(
-                      label: Text(_dayLabels[i]),
-                      selected: isSelected,
-                      onSelected: (on) => setD(() {
-                        if (on) {
-                          selectedDays.add(day);
-                        } else {
-                          selectedDays.remove(day);
-                        }
-                      }),
-                    );
-                  }),
-                ),
-                const SizedBox(height: 4),
-                if (selectedDays.isNotEmpty)
-                  TextButton.icon(
-                    onPressed: () => setD(() => selectedDays.clear()),
-                    icon: const Icon(Icons.clear_all, size: 16),
-                    label: const Text('Show every day'),
-                    style: TextButton.styleFrom(
-                      padding: EdgeInsets.zero,
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(existing == null ? 'Add' : 'Save'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _SubjectEditorDialog(existing: existing),
     );
-    if (ok != true || name.text.trim().isEmpty) return;
+    if (result == null || result.name.isEmpty) return;
     if (existing == null) {
       await p.addSubject(
         AttSubject(
-          name: name.text.trim(),
-          color: color,
-          scheduledDays: selectedDays,
+          name: result.name,
+          color: result.color,
+          scheduledDays: result.days,
         ),
       );
     } else {
       existing
-        ..name = name.text.trim()
-        ..color = color
-        ..scheduledDays = selectedDays;
+        ..name = result.name
+        ..color = result.color
+        ..scheduledDays = result.days;
       await p.updateSubject(existing);
     }
   }
@@ -930,5 +715,134 @@ abstract class _AttendanceViewHelper {
       ),
     );
     if (ok == true) await p.deleteSubject(s);
+  }
+}
+
+class _SubjectEditorDialog extends StatefulWidget {
+  const _SubjectEditorDialog({this.existing});
+  final AttSubject? existing;
+
+  @override
+  State<_SubjectEditorDialog> createState() => _SubjectEditorDialogState();
+}
+
+class _SubjectEditorDialogState extends State<_SubjectEditorDialog> {
+  late final TextEditingController _name = TextEditingController(
+    text: widget.existing?.name ?? '',
+  );
+  late int _color = widget.existing?.color ?? _subjectColors.first;
+  late final List<int> _selectedDays = List<int>.from(
+    widget.existing?.scheduledDays ?? [],
+  );
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    Navigator.pop(
+      context,
+      (name: _name.text.trim(), color: _color, days: _selectedDays),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.existing == null ? 'New subject' : 'Edit subject'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _name,
+              autofocus: true,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(labelText: 'Subject name'),
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              children: _subjectColors
+                  .map(
+                    (c) => GestureDetector(
+                      onTap: () => setState(() => _color = c),
+                      child: CircleAvatar(
+                        backgroundColor: Color(c),
+                        radius: 14,
+                        child: _color == c
+                            ? const Icon(
+                                Icons.check,
+                                size: 16,
+                                color: Colors.white,
+                              )
+                            : null,
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              'Schedule days',
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              _selectedDays.isEmpty
+                  ? 'Shown every day'
+                  : 'Only on selected days',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: List.generate(7, (i) {
+                final day = i + 1;
+                final isSelected = _selectedDays.contains(day);
+                return FilterChip(
+                  label: Text(_dayLabels[i]),
+                  selected: isSelected,
+                  onSelected: (on) => setState(() {
+                    if (on) {
+                      _selectedDays.add(day);
+                    } else {
+                      _selectedDays.remove(day);
+                    }
+                  }),
+                );
+              }),
+            ),
+            const SizedBox(height: 4),
+            if (_selectedDays.isNotEmpty)
+              TextButton.icon(
+                onPressed: () => setState(() => _selectedDays.clear()),
+                icon: const Icon(Icons.clear_all, size: 16),
+                label: const Text('Show every day'),
+                style: TextButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _save,
+          child: Text(widget.existing == null ? 'Add' : 'Save'),
+        ),
+      ],
+    );
   }
 }

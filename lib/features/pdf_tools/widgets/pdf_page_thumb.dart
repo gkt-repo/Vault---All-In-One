@@ -38,12 +38,18 @@ class _PdfPageThumbState extends State<PdfPageThumb> {
   static final Map<String, Uint8List> _cache = {};
   static const _maxCacheEntries = 48;
 
-  static void clearCache() => _cache.clear();
+  static int _cacheGeneration = 0;
+  static void clearCache() {
+    _cache.clear();
+    _cacheGeneration++;
+  }
 
   Uint8List? _bytes;
   bool _failed = false;
+  int _requestId = 0;
 
-  String get _key => '${widget.pdf.path}|${widget.pageIndex}';
+  String get _key =>
+      '${widget.pdf.path}|${widget.pageIndex}|${widget.password}';
 
   @override
   void initState() {
@@ -67,7 +73,10 @@ class _PdfPageThumbState extends State<PdfPageThumb> {
   }
 
   Future<void> _load() async {
-    final cached = _cache[_key];
+    final key = _key;
+    final request = ++_requestId;
+    final generation = _cacheGeneration;
+    final cached = _cache[key];
     if (cached != null) {
       setState(() => _bytes = cached);
       return;
@@ -79,13 +88,14 @@ class _PdfPageThumbState extends State<PdfPageThumb> {
         maxSize: 320,
         password: widget.password,
       );
-      _cache[_key] = data;
+      if (!mounted || request != _requestId) return;
+      if (generation == _cacheGeneration) _cache[key] = data;
       if (_cache.length > _maxCacheEntries) {
         _cache.remove(_cache.keys.first);
       }
       if (mounted) setState(() => _bytes = data);
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted && request == _requestId) setState(() => _failed = true);
     }
   }
 
@@ -94,8 +104,11 @@ class _PdfPageThumbState extends State<PdfPageThumb> {
     final scheme = Theme.of(context).colorScheme;
     Widget child;
     if (_failed) {
-      child = Icon(Icons.broken_image_outlined,
-          color: scheme.onSurfaceVariant, size: 32);
+      child = Icon(
+        Icons.broken_image_outlined,
+        color: scheme.onSurfaceVariant,
+        size: 32,
+      );
     } else if (_bytes == null) {
       child = const SizedBox(
         width: 22,
@@ -105,7 +118,11 @@ class _PdfPageThumbState extends State<PdfPageThumb> {
     } else {
       child = RotatedBox(
         quarterTurns: widget.quarterTurns,
-        child: Image.memory(_bytes!, fit: BoxFit.contain, gaplessPlayback: true),
+        child: Image.memory(
+          _bytes!,
+          fit: BoxFit.contain,
+          gaplessPlayback: true,
+        ),
       );
     }
     return Container(

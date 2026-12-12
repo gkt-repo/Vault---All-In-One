@@ -369,7 +369,8 @@ class _StudyScreenState extends State<StudyScreen> {
           ],
         ),
       ),
-    );
+    ).whenComplete(() => Future<void>.delayed(
+        const Duration(milliseconds: 200), name.dispose));
     if (ok == true && name.text.trim().isNotEmpty) {
       await _subjectDao.upsert(Subject(name: name.text.trim(), color: color));
       _load();
@@ -515,7 +516,8 @@ class _StudyScreenState extends State<StudyScreen> {
           ],
         ),
       ),
-    );
+    ).whenComplete(() => Future<void>.delayed(
+        const Duration(milliseconds: 200), topic.dispose));
     if (ok == true && topic.text.trim().isNotEmpty) {
       await _revisionDao.upsert(Revision(
         subjectId: subjectId,

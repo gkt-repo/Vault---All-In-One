@@ -35,6 +35,21 @@ void main() {
       expect(parse('99', 10), isEmpty);
     });
 
+    test('accepts spaces and typographic dashes inside ranges', () {
+      expect(parse('1 - 3, 5 – 6, 8—9', 10), [0, 1, 2, 4, 5, 7, 8]);
+    });
+
+    test('large ranges are bounded before iterating', () {
+      expect(parse('1-999999999999', 3), [0, 1, 2]);
+      expect(parse('999999999999-9999999999999', 3), isEmpty);
+    });
+
+    test('overflowing numbers and empty documents do not throw', () {
+      expect(parse('999999999999999999999999999999, 2', 3), [1]);
+      expect(parse('1-3', 0), isEmpty);
+      expect(parse('0, 0-0', 3), isEmpty);
+    });
+
     test('accepts space- and comma-separated input', () {
       expect(parse('1 2   4', 10), [0, 1, 3]);
     });

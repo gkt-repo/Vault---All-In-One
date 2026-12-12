@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'college_models.dart';
+import 'nith_result_scraper.dart';
 import 'result_lookup.dart';
 import 'result_api_service.dart';
 import 'result_screen.dart';
@@ -75,28 +77,135 @@ class _CollegeInfoScreenState extends State<CollegeInfoScreen> {
     }
     if (!mounted) return;
 
-    showDialog(
+    final statusMessage = ValueNotifier<String>('Checking saved result…');
+    var dialogOpen = true;
+    var statusDisposed = false;
+
+    void setStatus(String message) {
+      if (dialogOpen && !statusDisposed) {
+        statusMessage.value = message;
+      }
+    }
+
+    showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => const Center(child: CircularProgressIndicator()),
-    );
+      builder: (_) => _ResultLookupDialog(statusMessage: statusMessage),
+    ).whenComplete(() {
+      dialogOpen = false;
+      statusDisposed = true;
+      statusMessage.dispose();
+    });
 
-    final apiResponse = await ResultApiService.checkCache(result.rollNumber);
-    
-    if (!mounted) return;
-    Navigator.of(context).pop(); // dismiss loading
+    void dismissDialog() {
+      if (dialogOpen && mounted) {
+        dialogOpen = false;
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+    }
 
-    if (apiResponse.cached && apiResponse.data != null) {
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => ResultScreen(
-            resultData: apiResponse.data!,
-            year: result.year,
-            officialUrl: result.officialUrl,
+    try {
+      final apiResponse = await ResultApiService.checkCache(result.rollNumber);
+      if (!mounted) return;
+
+      if (apiResponse.cached && apiResponse.data != null) {
+        dismissDialog();
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ResultScreen(
+              resultData: apiResponse.data!,
+              year: result.year,
+              officialUrl: result.officialUrl,
+              checkUpdatesOnOpen: true,
+            ),
+          ),
+        );
+        return;
+      }
+
+      setStatus('Scanning official NITH portal…');
+      final scrape = await NithResultScraper.fetchResult(
+        result.rollNumber,
+        result.year,
+      );
+      if (!mounted) return;
+
+      if (scrape.status == NithScrapeStatus.found && scrape.result != null) {
+        final parsed = scrape.result!;
+        setStatus('Saving and loading result…');
+        final saved = await ResultApiService.submitToCache(
+          parsed.toCachePayload(),
+        );
+        CachedStudentResult? dbResult;
+        if (saved) {
+          final reloaded = await ResultApiService.checkCache(result.rollNumber);
+          if (reloaded.cached && reloaded.data != null) {
+            dbResult = reloaded.data!;
+          }
+        }
+        if (!mounted) return;
+        dismissDialog();
+
+        final displayData = dbResult ?? parsed.toCachedStudentResult();
+        if (dbResult == null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Fetched live result (database cache temporarily unavailable).',
+              ),
+            ),
+          );
+        }
+
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ResultScreen(
+              resultData: displayData,
+              year: result.year,
+              officialUrl: result.officialUrl,
+              checkUpdatesOnOpen: false,
+            ),
+          ),
+        );
+        return;
+      }
+
+      dismissDialog();
+
+      if (scrape.status == NithScrapeStatus.notFound) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              scrape.message ??
+                  'No result found on NITH portal for ${result.rollNumber}.',
+            ),
+            action: SnackBarAction(
+              label: 'Visit Portal',
+              onPressed: () {
+                if (!mounted) return;
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => ResultWebViewScreen(
+                      rollNumber: result.rollNumber,
+                      year: result.year,
+                      initialUrl: result.officialUrl,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+        return;
+      }
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Could not auto-scan result; opening official NITH portal.',
           ),
         ),
       );
-    } else {
       await Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => ResultWebViewScreen(
@@ -106,6 +215,8 @@ class _CollegeInfoScreenState extends State<CollegeInfoScreen> {
           ),
         ),
       );
+    } finally {
+      dismissDialog();
     }
   }
 
@@ -237,6 +348,37 @@ class _CollegeInfoScreenState extends State<CollegeInfoScreen> {
           ),
         ],
       );
+}
+
+class _ResultLookupDialog extends StatelessWidget {
+  final ValueListenable<String> statusMessage;
+
+  const _ResultLookupDialog({required this.statusMessage});
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      child: AlertDialog(
+        content: Row(
+          children: [
+            const SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: ValueListenableBuilder<String>(
+                valueListenable: statusMessage,
+                builder: (_, message, _) => Text(message),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _CollegeAction {

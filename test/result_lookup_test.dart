@@ -4,14 +4,17 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('accepts a supported NIT Hamirpur roll-number prefix', () {
-    final result = resolveNithResult(' 24bcs001 ');
-    expect(result.status, ResultLookupStatus.yearLink);
-    expect(
-      result.officialUrl,
-      'http://results.nith.ac.in/',
-    );
-    expect(result.year, '24');
-    expect(result.rollNumber, '24BCS001');
+    for (final (input, expectedYear, expectedRoll) in [
+      (' 24bcs001 ', '24', '24BCS001'),
+      ('26bcs001', '26', '26BCS001'),
+      ('27bma005', '27', '27BMA005'),
+    ]) {
+      final result = resolveNithResult(input);
+      expect(result.status, ResultLookupStatus.yearLink);
+      expect(result.officialUrl, 'http://results.nith.ac.in/');
+      expect(result.year, expectedYear);
+      expect(result.rollNumber, expectedRoll);
+    }
   });
 
   test('rejects a missing or unsupported roll-number prefix', () {

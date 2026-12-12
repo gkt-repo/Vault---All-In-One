@@ -1,5 +1,5 @@
 name: campus_vault
-description: "CampusVault — your student life companion with an encrypted private vault, attendance tracker, CGPA tracker, and 30+ everyday utilities."
+description: "CampusVault — your student life companion with an encrypted private vault, attendance tracker, and essential everyday utilities."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.8.0+18
+version: 3.1.0+20
 
 environment:
   sdk: ^3.12.2
@@ -37,7 +37,6 @@ dependencies:
 
   provider: ^6.1.2
   shared_preferences: ^2.3.2
-  sqflite: ^2.4.1
   # Encrypted app database (SQLCipher) for the multi-space vault. Drop-in API
   # compatible with sqflite; adds a `password:` param to openDatabase.
   sqflite_sqlcipher: ^3.4.1
@@ -45,8 +44,6 @@ dependencies:
   cryptography: ^2.7.0
   # Stores the app-wide crypto pepper in the platform keystore/keychain.
   flutter_secure_storage: ^9.2.2
-  # Biometric prompt UX (availability checks, enrolment).
-  local_auth: ^2.3.0
   path: ^1.9.0
   path_provider: ^2.1.5
   intl: ^0.19.0
@@ -59,14 +56,12 @@ dependencies:
   # On-device OCR used by the timetable importer. Images never leave the phone.
   google_mlkit_text_recognition: ^0.15.0
   file_picker: ^8.1.6
-  permission_handler: ^11.3.1
   share_plus: ^10.1.2
   pdf: ^3.11.1
   printing: ^5.13.4
-  csv: ^6.0.0
   flutter_local_notifications: ^18.0.1
   timezone: ^0.9.4
-  flutter_timezone: any
+  flutter_timezone: ^5.1.0
   flutter_displaymode: ^0.6.0
   pdf_manipulator: ^2.1.3
   in_app_update: ^5.0.0

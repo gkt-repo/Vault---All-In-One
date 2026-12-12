@@ -30,7 +30,7 @@ Future<void> main() async {
   // even on days the user never opens the Attendance screen.
   // scheduleAttendanceReminder() calls init() internally, so no separate init()
   // is needed here. When the reminder is off, init() runs lazily on the first
-  // bill / vehicle notification usage — that's fine.
+  // bill notification usage — that's fine.
   if (settings.attendanceReminder) {
     unawaited(
       NotificationService.instance.requestPermissions().then((_) {
@@ -43,7 +43,7 @@ Future<void> main() async {
   } else {
     unawaited(
       NotificationService.instance.init(),
-    ); // still init for bill/vehicle reminders
+    ); // still init for task, rent, and borrow/lend reminders
   }
   runApp(AllInOneApp(prefs: prefs, settings: settings));
   unawaited(CloudBackupService.restoreSignIn());
@@ -100,6 +100,7 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
     _session = VaultSession();
     _featureShortcuts = FeatureShortcutController();
     _session.addListener(_onSessionChanged);
+    LockSettings.changes.addListener(_onLockSettingsChanged);
     WidgetsBinding.instance.addObserver(this);
     unawaited(_featureShortcuts.initialize());
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -113,9 +114,16 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
     _idleTimer?.cancel();
     _backupTimer?.cancel();
     _session.removeListener(_onSessionChanged);
+    LockSettings.changes.removeListener(_onLockSettingsChanged);
     _featureShortcuts.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _onLockSettingsChanged() {
+    if (_session.isUnlocked) {
+      unawaited(_startIdleWatch());
+    }
   }
 
   /// Start the idle watchdog when a space unlocks, stop it when it locks.
@@ -125,7 +133,7 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
       if (!_session.isGuest) {
         unawaited(_prepareBackup());
         _backupTimer?.cancel();
-        _backupTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+        _backupTimer = Timer.periodic(const Duration(minutes: 5), (_) {
           unawaited(_prepareBackup());
         });
       }

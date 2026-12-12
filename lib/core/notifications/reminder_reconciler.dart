@@ -1,6 +1,6 @@
 import 'package:sqflite_sqlcipher/sqflite.dart';
 
-import '../utils/format.dart';
+import '../../features/task_reminder/task_reminder_screen.dart';
 import 'notification_service.dart';
 
 /// Restored database IDs describe records, not alarms on this installation.
@@ -11,12 +11,19 @@ class ReminderReconciler {
     for (final bill in await db.query('bill')) {
       final id = bill['id'] as String;
       await notifications.cancel(bill['notifId'] as int?);
+      final type = bill['type'] as String?;
+      final isActiveEntry =
+          type == 'Renter' ||
+          type == 'Lend' ||
+          type == 'Amount Receivable' ||
+          type == 'Borrow';
       int? notificationId;
-      if (bill['paid'] != 1) {
+      // Bill Reminder was removed. Retain legacy bill rows for backup
+      // compatibility, but only reschedule active Borrow/Lend and Renter alarms.
+      if (isActiveEntry && bill['paid'] != 1) {
         final date = DateTime.fromMillisecondsSinceEpoch(
           (bill['reminderDate'] ?? bill['dueDate']) as int,
         );
-        final type = bill['type'] as String?;
         final name = bill['name'];
         final (title, body) = switch (type) {
           'Renter' => (
@@ -27,11 +34,10 @@ class ReminderReconciler {
             'Amount due: $name',
             'Your lent amount is due to be received today.',
           ),
-          'Borrow' => (
+          _ => (
             'Repayment due: $name',
             'Your borrowed amount is due to be repaid today.',
           ),
-          _ => ('Bill due: $name', 'Your ${type ?? 'bill'} is due today.'),
         };
         notificationId = await notifications.schedule(
           title: title,
@@ -47,19 +53,35 @@ class ReminderReconciler {
         whereArgs: [id],
       );
     }
-    for (final vehicle in await db.query('vehicle')) {
+
+    for (final task in await db.query('task_reminder')) {
+      final id = task['id'] as String;
+      await notifications.cancel(task['notifId'] as int?);
+      int? notificationId;
+      if (task['done'] != 1) {
+        final when = DateTime.fromMillisecondsSinceEpoch(
+          task['remindAt'] as int,
+        );
+        notificationId = await notifications.schedule(
+          title: TaskReminder.notificationTitle(task['title'] as String),
+          body: TaskReminder.notificationBody(task['notes'] as String?, when),
+          when: when,
+          idSeed: TaskReminder.notificationSeed(id),
+        );
+      }
+      await db.update(
+        'task_reminder',
+        {'notifId': notificationId},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+    }
+
+    // Vehicle Log was removed. Retain legacy rows for backup compatibility,
+    // but cancel its old alarms rather than recreating them after a restore.
+    for (final vehicle in await db.query('vehicle', columns: ['id'])) {
       final seed = 'vehicle-ins-${vehicle['id']}';
       await notifications.cancel(seed.hashCode & 0x7fffffff);
-      final ms = vehicle['insuranceExpiry'] as int?;
-      if (ms == null) continue;
-      final expiry = DateTime.fromMillisecondsSinceEpoch(ms);
-      await notifications.schedule(
-        title: 'Insurance expiring: ${vehicle['name']}',
-        body:
-            'Insurance for ${vehicle['name']} expires on ${Fmt.date(expiry)}.',
-        when: DateTime(expiry.year, expiry.month, expiry.day - 7, 9),
-        idSeed: seed,
-      );
     }
   }
 }

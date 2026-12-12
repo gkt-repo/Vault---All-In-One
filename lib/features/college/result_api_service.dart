@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'college_models.dart';
 
@@ -8,55 +9,84 @@ class ResultApiService {
     'BACKEND_API_URL',
     defaultValue: 'http://132.226.186.196:3001/api/results',
   );
+  static const String _apiKey = String.fromEnvironment('BACKEND_API_KEY');
+
+  static Map<String, String> _headers({bool jsonBody = false}) => {
+    if (jsonBody) 'Content-Type': 'application/json',
+    if (_apiKey.isNotEmpty) 'x-api-key': _apiKey,
+  };
+
+  @visibleForTesting
+  static Future<ResultApiResponse> Function(String rollNo)?
+  testCheckCacheOverride;
+
+  @visibleForTesting
+  static Future<bool> Function(Map<String, dynamic> parsedResult)?
+  testSubmitToCacheOverride;
+
+  @visibleForTesting
+  static Future<void> Function(String rollNo)? testRefreshResultOverride;
 
   /// Checks the cache for a given roll number.
   /// Returns a ResultApiResponse. If the network request fails, returns
   /// a graceful fallback indicating a cache miss.
   static Future<ResultApiResponse> checkCache(String rollNo) async {
-    print('🟡 [API] Checking cache for: $rollNo at $_baseUrl/$rollNo');
+    if (testCheckCacheOverride != null) {
+      return testCheckCacheOverride!(rollNo);
+    }
     try {
-      final response = await http.get(
-        Uri.parse('$_baseUrl/$rollNo'),
-      ).timeout(const Duration(seconds: 5));
+      final response = await http
+          .get(Uri.parse('$_baseUrl/$rollNo'))
+          .timeout(const Duration(seconds: 5));
 
-      print('🟡 [API] Cache check response: ${response.statusCode} - ${response.body}');
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
         return ResultApiResponse.fromJson(data);
       }
     } catch (e) {
-      print('🔴 [API] Cache check error: $e');
+      if (kDebugMode) {
+        debugPrint('ResultApiService.checkCache error: $e');
+      }
       // Network error, timeout, or server down.
       // Fail gracefully so the app falls back to the WebView.
     }
-    
+
     return const ResultApiResponse(cached: false, source: 'ERROR');
   }
 
   /// Submits parsed result data to the backend cache.
-  /// This is a fire-and-forget operation called after the WebView extracts data.
-  static Future<void> submitToCache(Map<String, dynamic> parsedResult) async {
-    print('🟡 [API] Submitting data to cache...');
+  /// Returns `true` if the server accepted and stored the record.
+  static Future<bool> submitToCache(Map<String, dynamic> parsedResult) async {
+    if (testSubmitToCacheOverride != null) {
+      return testSubmitToCacheOverride!(parsedResult);
+    }
     try {
-      final response = await http.post(
-        Uri.parse('$_baseUrl/cache'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode(parsedResult),
-      ).timeout(const Duration(seconds: 10));
-      print('🟡 [API] Submit response: ${response.statusCode} - ${response.body}');
+      final response = await http
+          .post(
+            Uri.parse('$_baseUrl/cache'),
+            headers: _headers(jsonBody: true),
+            body: jsonEncode(parsedResult),
+          )
+          .timeout(const Duration(seconds: 10));
+      return response.statusCode == 200 || response.statusCode == 201;
     } catch (e) {
-      print('🔴 [API] Cache submit error: $e');
-      // Silently ignore cache submission failures.
+      if (kDebugMode) {
+        debugPrint('ResultApiService.submitToCache error: $e');
+      }
+      return false;
     }
   }
 
   /// Forces the backend to clear the cached result for a roll number.
   static Future<void> refreshResult(String rollNo) async {
+    if (testRefreshResultOverride != null) {
+      return testRefreshResultOverride!(rollNo);
+    }
     try {
-      await http.post(
-        Uri.parse('$_baseUrl/$rollNo/refresh'),
-      ).timeout(const Duration(seconds: 5));
-    } catch (e) {
+      await http
+          .post(Uri.parse('$_baseUrl/$rollNo/refresh'), headers: _headers())
+          .timeout(const Duration(seconds: 5));
+    } catch (_) {
       // Ignore errors for refresh
     }
   }

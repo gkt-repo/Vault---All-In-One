@@ -56,6 +56,12 @@ class _NamePickerState extends State<_NamePicker> {
   String? _picked;
 
   @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.all(16),
@@ -208,6 +214,7 @@ class _CoinPickerState extends State<_CoinPicker>
     if (_isFlipping) return;
     final next = widget.rng.nextBool() ? 'Heads' : 'Tails';
     _controller.forward(from: 0).whenComplete(() {
+      if (!mounted) return;
       setState(() => _result = next);
     });
   }
@@ -277,6 +284,13 @@ class _NumberPickerState extends State<_NumberPicker> {
   int? _value;
 
   @override
+  void dispose() {
+    _min.dispose();
+    _max.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.all(16),
@@ -311,11 +325,19 @@ class _NumberPickerState extends State<_NumberPicker> {
           const SizedBox(height: 24),
           FilledButton.icon(
             onPressed: () {
-              final lo = int.tryParse(_min.text) ?? 0;
-              final hi = int.tryParse(_max.text) ?? 100;
+              final lo = int.tryParse(_min.text.trim()) ?? 0;
+              final hi = int.tryParse(_max.text.trim()) ?? 100;
               if (hi < lo) return;
-              setState(
-                  () => _value = lo + widget.rng.nextInt(hi - lo + 1));
+              final span = hi - lo + 1;
+              if (span <= 0 || span > 0xFFFFFFFF) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Range must be within 4,294,967,295 numbers'),
+                  ),
+                );
+                return;
+              }
+              setState(() => _value = lo + widget.rng.nextInt(span));
             },
             icon: const Icon(Icons.shuffle_rounded),
             label: const Text('Generate'),

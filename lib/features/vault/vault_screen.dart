@@ -287,7 +287,8 @@ class _VaultScreenState extends State<VaultScreen> {
               child: const Text('Save')),
         ],
       ),
-    );
+    ).whenComplete(() => Future<void>.delayed(
+        const Duration(milliseconds: 200), controller.dispose));
     if (name == null || name.isEmpty) return;
     item.name = name;
     await _dao.upsert(item);
@@ -411,7 +412,8 @@ class _VaultScreenState extends State<VaultScreen> {
               child: const Text('Create')),
         ],
       ),
-    );
+    ).whenComplete(() => Future<void>.delayed(
+        const Duration(milliseconds: 200), controller.dispose));
     if (name == null || name.isEmpty) return;
     if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context);
