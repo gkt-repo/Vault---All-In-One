@@ -66,13 +66,15 @@ if [ ! -f "$CD_PATH/.env" ]; then
     echo -e "${YELLOW}Creating .env file from .env.example...${NC}"
     cp "$CD_PATH/.env.example" "$CD_PATH/.env"
     
-    # Generate random strong password for PostgreSQL
+    # Generate random strong password for PostgreSQL and an Admin API key
     POSTGRES_PASS=$(openssl rand -hex 16 2>/dev/null || echo "NithResultPass$(date +%s)")
+    ADMIN_KEY=$(openssl rand -hex 24 2>/dev/null || echo "NithAdminKey$(date +%s)")
     sed -i "s/POSTGRES_PASSWORD=changeme/POSTGRES_PASSWORD=${POSTGRES_PASS}/g" "$CD_PATH/.env" || true
     sed -i "s/nith_user:changeme@/nith_user:${POSTGRES_PASS}@/g" "$CD_PATH/.env" || true
-    sed -i "s/PORT=3000/PORT=3001/g" "$CD_PATH/.env" || true
+    sed -i "s/^PORT=3000$/PORT=3001/g" "$CD_PATH/.env" || true
+    sed -i "s/^ADMIN_API_KEY=$/ADMIN_API_KEY=${ADMIN_KEY}/g" "$CD_PATH/.env" || true
     
-    echo -e "${GREEN}✓ Generated secure PostgreSQL password and set PORT=3001 in .env.${NC}"
+    echo -e "${GREEN}✓ Generated secure PostgreSQL password and ADMIN_API_KEY in .env (PORT=3001).${NC}"
 else
     echo -e "${GREEN}✓ Existing .env file found.${NC}"
 fi

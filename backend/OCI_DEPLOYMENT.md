@@ -32,14 +32,14 @@ This guide walks you through migrating and running the **NithConnect Result API 
 
 ## 🔓 Step 2: Open Ingress Ports in OCI Security List
 
-By default, OCI blocks incoming network traffic. You must open port **3000** (or **80** / **443**):
+By default, OCI blocks incoming network traffic. You must open port **3001** (or **80** / **443**):
 
 1. Go to **Networking** > **Virtual Cloud Networks**.
 2. Click your VCN name, then click **Security Lists** > **Default Security List for...**
 3. Click **Add Ingress Rules**:
    - **Source CIDR**: `0.0.0.0/0`
    - **IP Protocol**: `TCP`
-   - **Destination Port Range**: `3000, 80, 443`
+   - **Destination Port Range**: `3001, 80, 443`
    - **Description**: `NithConnect Backend API Ports`
 4. Click **Add Ingress Rules**.
 
@@ -74,11 +74,10 @@ This script will automatically:
 
 ## 📱 Step 4: Update Flutter App Endpoint
 
-Once deployed, update the `_baseUrl` in [lib/features/college/result_api_service.dart](file:///home/gulshan/Projects/All%20In%20One/lib/features/college/result_api_service.dart):
+Once deployed, pass your server URL at build time (or update the fallback in [lib/features/college/result_api_service.dart](file:///home/gulshan/Projects/All%20In%20One/lib/features/college/result_api_service.dart)):
 
-```dart
-// Replace <YOUR_OCI_PUBLIC_IP> with your Oracle Cloud Public IP Address
-static const String _baseUrl = 'http://<YOUR_OCI_PUBLIC_IP>:3000/api/results';
+```bash
+flutter build apk --dart-define=BACKEND_API_URL=http://<YOUR_OCI_PUBLIC_IP>:3001/api/results
 ```
 
 ---

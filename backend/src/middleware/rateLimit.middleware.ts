@@ -12,16 +12,6 @@
 import rateLimit from 'express-rate-limit';
 import { env } from '../config/env';
 
-/** Handler for when a client exceeds the rate limit. */
-const rateLimitHandler = (
-  _req: Parameters<typeof rateLimit>[0] extends { handler?: infer H } ? H : never,
-): void => {
-  // express-rate-limit calls this with (req, res, next, options)
-  // We type it loosely to avoid repeating the full express types here.
-  void _req; // used below via the default handler
-};
-void rateLimitHandler; // silence unused warning — we use the built-in handler
-
 /**
  * Standard limiter for all GET endpoints.
  * Default: 100 requests per 15 minutes per IP.
@@ -50,6 +40,21 @@ export const cacheLimiter = rateLimit({
   message: {
     success: false,
     error: 'Too many cache submissions. Please try again later.',
+  },
+});
+
+/**
+ * Stricter limiter for cache invalidation (POST /api/results/:rollNo/refresh).
+ * Prevents abusive cache thrashing.
+ */
+export const refreshLimiter = rateLimit({
+  windowMs: env.RATE_LIMIT_WINDOW_MS,
+  max: Math.max(5, Math.min(20, Math.ceil(env.RATE_LIMIT_MAX * 0.2))),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: 'Too many refresh requests. Please try again later.',
   },
 });
 

@@ -25,6 +25,12 @@ interface RankingRow {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
+function getBranchRankThreshold(branch: string): number {
+  if (branch.includes('Mathematics')) return 45;
+  if (branch.includes('Material Science')) return 30;
+  return 100;
+}
+
 export const resultRepository = {
   /**
    * Looks up a student by roll number and computes their rankings.
@@ -50,9 +56,7 @@ export const resultRepository = {
 
     if (!student) return null;
 
-    let threshold = 100;
-    if (student.branch.includes('Mathematics')) threshold = 45;
-    else if (student.branch.includes('Material Science')) threshold = 30;
+    const threshold = getBranchRankThreshold(student.branch);
 
     // Count only students in the same batch AND branch (e.g., only 24BMA...)
     const branchBatchCount = await prisma.student.count({
@@ -99,12 +103,9 @@ export const resultRepository = {
       GROUP BY branch
     `;
 
-    const allBranchesUnlocked = batchBranchCounts.every(({ branch, count }) => {
-      let branchThreshold = 100;
-      if (branch.includes('Mathematics'))     branchThreshold = 45;
-      else if (branch.includes('Material Science')) branchThreshold = 30;
-      return count >= branchThreshold;
-    });
+    const allBranchesUnlocked = batchBranchCounts.every(
+      ({ branch, count }) => count >= getBranchRankThreshold(branch),
+    );
 
     // Note: PostgreSQL RANK() returns bigint; convert to number for the API.
     const r = rankingRows[0];
@@ -138,12 +139,23 @@ export const resultRepository = {
   async upsertStudent(dto: CacheResultDto): Promise<void> {
     // Infer branch/programme from roll number if not supplied by Flutter
     const parsed = parseRollNumber(dto.rollNo);
-    const branch    = dto.branch    ?? parsed.branch;
-    const programme = dto.programme ?? parsed.programme;
-    const batch     = parsed.batch;
+    const branch =
+      dto.branch && dto.branch.trim().length > 0 ? dto.branch.trim() : parsed.branch;
+    const programme =
+      dto.programme && dto.programme.trim().length > 0
+        ? dto.programme.trim()
+        : parsed.programme;
+    const batch = parsed.batch;
 
     await prisma.$transaction(async (tx) => {
-      // 1. Upsert the student row
+      const existing = await tx.student.findUnique({
+        where: { rollNo: dto.rollNo },
+        select: { latestSemester: true },
+      });
+      const shouldPromoteLatest =
+        !existing || dto.semester === 0 || dto.semester >= existing.latestSemester;
+
+      // 1. Upsert the student row without regressing latest semester summary
       await tx.student.upsert({
         where: { rollNo: dto.rollNo },
         create: {
@@ -160,9 +172,14 @@ export const resultRepository = {
           name:           dto.name,
           branch,
           programme,
-          latestSemester: dto.semester,
-          cgpa:           dto.cgpa,
-          sgpa:           dto.sgpa,
+          batch,
+          ...(shouldPromoteLatest
+            ? {
+                latestSemester: dto.semester,
+                cgpa:           dto.cgpa,
+                sgpa:           dto.sgpa,
+              }
+            : {}),
         },
       });
 

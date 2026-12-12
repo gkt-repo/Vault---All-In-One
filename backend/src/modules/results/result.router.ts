@@ -9,8 +9,13 @@
 
 import { Router, Request, Response } from 'express';
 import { resultService } from './result.service';
+import { requireResultWriteKey } from '../../middleware/auth.middleware';
 import { validate } from '../../middleware/validate.middleware';
-import { cacheLimiter, generalLimiter } from '../../middleware/rateLimit.middleware';
+import {
+  cacheLimiter,
+  generalLimiter,
+  refreshLimiter,
+} from '../../middleware/rateLimit.middleware';
 import { cacheResultSchema, rollNoParamSchema } from './result.dto';
 
 export const resultRouter = Router();
@@ -54,6 +59,7 @@ resultRouter.get(
 resultRouter.post(
   '/cache',
   cacheLimiter,
+  requireResultWriteKey,
   validate(cacheResultSchema, 'body'),
   async (req: Request, res: Response): Promise<void> => {
     const dto = req.body as import('./result.dto').CacheResultDto;
@@ -74,7 +80,8 @@ resultRouter.post(
  */
 resultRouter.post(
   '/:rollNo/refresh',
-  generalLimiter,
+  refreshLimiter,
+  requireResultWriteKey,
   validate(rollNoParamSchema, 'params'),
   async (req: Request, res: Response): Promise<void> => {
     const { rollNo } = req.params as { rollNo: string };

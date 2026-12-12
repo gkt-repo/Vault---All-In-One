@@ -6,6 +6,7 @@
  */
 
 import { z } from 'zod';
+import { isValidNithRollNumber } from '../../utils/rollNumber';
 
 // ─── POST /api/results/cache ──────────────────────────────────────────────────
 
@@ -24,8 +25,9 @@ const subjectSchema = z.object({
 
   credits: z
     .number({ invalid_type_error: 'Credits must be a number' })
+    .finite()
     .min(0)
-    .max(10),
+    .max(20),
 
   grade: z
     .string()
@@ -35,9 +37,17 @@ const subjectSchema = z.object({
 
   gradePoints: z
     .number({ invalid_type_error: 'Grade points must be a number' })
+    .finite()
     .min(0)
-    .max(100), // NITH Sub GP = credits × grade points (e.g. 4cr × 10 = 40)
+    .max(200), // NITH Sub GP = credits × grade points
 });
+
+const optionalCleanLabel = z
+  .string()
+  .max(100)
+  .trim()
+  .optional()
+  .transform((v) => (v && v.length > 0 ? v : undefined));
 
 export const cacheResultSchema = z.object({
   rollNo: z
@@ -45,7 +55,9 @@ export const cacheResultSchema = z.object({
     .min(4, 'Roll number too short')
     .max(20, 'Roll number too long')
     .trim()
-    .toUpperCase(),
+    .toUpperCase()
+    .regex(/^[A-Z0-9-]+$/, 'Invalid roll number characters')
+    .refine(isValidNithRollNumber, 'Unsupported NITH roll number prefix'),
 
   name: z
     .string()
@@ -57,21 +69,23 @@ export const cacheResultSchema = z.object({
    * Branch as extracted from the result page. If absent, the server
    * will infer it from the roll number using the branch map.
    */
-  branch: z.string().max(100).trim().optional(),
+  branch: optionalCleanLabel,
 
   /**
    * Programme as extracted from the result page. If absent, the server
    * will infer it from the roll number.
    */
-  programme: z.string().max(100).trim().optional(),
+  programme: optionalCleanLabel,
 
   cgpa: z
     .number({ invalid_type_error: 'CGPA must be a number' })
+    .finite()
     .min(0, 'CGPA cannot be negative')
     .max(10, 'CGPA cannot exceed 10'),
 
   sgpa: z
     .number({ invalid_type_error: 'SGPA must be a number' })
+    .finite()
     .min(0, 'SGPA cannot be negative')
     .max(10, 'SGPA cannot exceed 10'),
 
@@ -91,14 +105,14 @@ export const cacheResultSchema = z.object({
   subjects: z
     .array(subjectSchema)
     .min(1, 'At least one subject is required')
-    .max(20, 'Too many subjects (max 20)'),
+    .max(30, 'Too many subjects (max 30)'),
 
   pastSemesters: z
     .array(
       z.object({
         semester: z.number().int().min(1).max(12),
-        sgpa: z.number().min(0).max(10),
-        cgpa: z.number().min(0).max(10),
+        sgpa: z.number().finite().min(0).max(10),
+        cgpa: z.number().finite().min(0).max(10),
         subjects: z.array(subjectSchema).optional().default([]),
       })
     )
@@ -115,7 +129,8 @@ export const rollNoParamSchema = z.object({
     .min(4, 'Roll number too short')
     .max(20, 'Roll number too long')
     .trim()
-    .toUpperCase(),
+    .toUpperCase()
+    .regex(/^[A-Z0-9-]+$/, 'Invalid roll number characters'),
 });
 
 export type RollNoParam = z.infer<typeof rollNoParamSchema>;

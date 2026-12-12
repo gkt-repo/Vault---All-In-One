@@ -43,6 +43,34 @@ const envSchema = z.object({
    * Flutter apps do not send an Origin header so '*' is safe for mobile-only APIs.
    */
   CORS_ORIGIN: z.string().default('*'),
+
+  /**
+   * Express 'trust proxy' setting. Set to '1' behind a single reverse proxy
+   * (Caddy / Render / Nginx), 'true' for multi-hop, or 'false' when direct.
+   */
+  TRUST_PROXY: z
+    .string()
+    .default('false')
+    .transform((val): boolean | number | string => {
+      const normalized = val.trim().toLowerCase();
+      if (normalized === 'true') return true;
+      if (normalized === 'false' || normalized === '') return false;
+      const hops = Number(normalized);
+      if (Number.isInteger(hops) && hops >= 0) return hops;
+      return val.trim();
+    }),
+
+  /** Optional shared secret protecting POST /api/results write routes. */
+  RESULT_API_KEY: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
+
+  /** Secret key required for /api/admin/* endpoints. */
+  ADMIN_API_KEY: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
 });
 
 export type Env = z.infer<typeof envSchema>;

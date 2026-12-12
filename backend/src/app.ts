@@ -19,6 +19,10 @@ import { logger } from './utils/logger';
 
 export const app = express();
 
+// Trust upstream reverse proxy hops when configured (e.g. Caddy / Render)
+// so req.ip and express-rate-limit identify real client IPs accurately.
+app.set('trust proxy', env.TRUST_PROXY);
+
 // ─── Security & parsing middleware ────────────────────────────────────────────
 
 // Helmet sets secure HTTP headers

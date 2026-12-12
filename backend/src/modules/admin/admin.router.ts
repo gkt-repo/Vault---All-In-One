@@ -10,6 +10,7 @@
 
 import { Router, Request, Response } from 'express';
 import { adminService } from './admin.service';
+import { requireAdminKey } from '../../middleware/auth.middleware';
 import { adminLimiter } from '../../middleware/rateLimit.middleware';
 
 export const adminRouter = Router();
@@ -18,6 +19,7 @@ export const adminRouter = Router();
 adminRouter.post(
   '/recompute-ranks',
   adminLimiter,
+  requireAdminKey,
   async (_req: Request, res: Response): Promise<void> => {
     const result = await adminService.recomputeRanks();
     res.json(result);

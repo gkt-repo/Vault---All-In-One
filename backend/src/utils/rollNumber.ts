@@ -6,7 +6,7 @@
  *   e.g. "21BCE001"  →  batch: "21", programme: "B.Tech", branch: "Civil Engineering"
  *        "22ECE042"  →  batch: "22", programme: "B.Tech", branch: "ECE"
  *
- * The valid year prefixes are 18–25 (source: college_models.dart).
+ * The valid year prefixes are 18–27 (source: college_models.dart).
  *
  * NOTE: The exact branch code mapping is approximate. The cache endpoint
  * receives the branch/programme values parsed from the actual result page
@@ -38,8 +38,11 @@ const BRANCH_MAP: Array<{ code: string; programme: string; branch: string }> = [
   { code: 'BCH',  programme: 'B.Tech', branch: 'Chemical Engineering' },
   { code: 'BIT',  programme: 'B.Tech', branch: 'Information Technology' },
   { code: 'BAR',  programme: 'B.Arch', branch: 'Architecture' },
-  { code: 'BMA',  programme: 'B.Tech', branch: 'Mathematics & Computing' },
-  { code: 'BMS',  programme: 'B.Tech', branch: 'Material Science' },
+  { code: 'BMA',  programme: 'B.Tech', branch: 'Mathematics & Scientific Computing' },
+  { code: 'BMS',  programme: 'B.Tech', branch: 'Material Science & Engineering' },
+  { code: 'BPH',  programme: 'B.Tech', branch: 'Engineering Physics' },
+  { code: 'DCS',  programme: 'Dual Degree', branch: 'Computer Science & Engineering' },
+  { code: 'DEC',  programme: 'Dual Degree', branch: 'Electronics & Communication Engineering' },
   // M.Tech
   { code: 'MECS', programme: 'M.Tech', branch: 'Computer Science & Engineering' },
   { code: 'MECE', programme: 'M.Tech', branch: 'Electronics & Communication Engineering' },
@@ -61,7 +64,7 @@ const SORTED_BRANCH_MAP = [...BRANCH_MAP].sort(
 );
 
 /** Valid batch year prefixes as defined in college_models.dart. */
-const VALID_PREFIXES = ['18', '19', '20', '21', '22', '23', '24', '25'];
+const VALID_PREFIXES = ['18', '19', '20', '21', '22', '23', '24', '25', '26', '27'];
 
 /**
  * Returns true if the roll number has a valid NITH year prefix.

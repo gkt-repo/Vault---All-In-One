@@ -41,10 +41,38 @@ services:
       RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-100}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      RESULT_API_KEY: ${RESULT_API_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
 
+  # ──────────────────────────────────────────
+  # Optional Caddy Reverse Proxy (Automatic HTTPS)
+  # Start with: docker compose --profile ssl up -d
+  # ──────────────────────────────────────────
+  caddy:
+    image: caddy:2-alpine
+    container_name: nith_result_caddy
+    profiles: ["ssl"]
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN_NAME: ${DOMAIN_NAME:-http://localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+
 volumes:
   result_postgres_data:
     name: nith_result_postgres_data
+  caddy_data:
+    name: nith_result_caddy_data
+  caddy_config:
+    name: nith_result_caddy_config
