@@ -106,7 +106,7 @@
     <p>CampusVault &middot; Gulshan Kumar</p>
     <div class="hero-meta">
       <span>Last updated: December 2026</span>
-      <span>App Version 3.0.0</span>
+      <span>App Version 4.0.0</span>
     </div>
   </header>
 
@@ -114,9 +114,9 @@
     <div class="section">
       <h2>1. Data Stored Locally on Your Device</h2>
       <div class="section-body">
-        <p>Personal data you create in CampusVault &mdash; notes, passwords, expenses, wallets, attendance records, study plans, task reminders, borrow/lend and renter records, QR history, and Private Vault files &mdash; is stored <strong>exclusively on your device</strong> in an encrypted SQLCipher database and AES-256-GCM encrypted media store.</p>
+        <p>Personal data you create in CampusVault &mdash; notes, passwords, expenses, wallets, attendance records, study plans, task reminders, borrow/lend and renter records, QR history, and Private Vault files &mdash; is stored <strong>exclusively on your device</strong> in an app-local SQLCipher database and AES-256-GCM media store.</p>
         <ul>
-          <li>Encryption keys use <strong>Argon2id</strong> and <strong>HKDF-SHA256</strong> bound to your passphrase and device keystore.</li>
+          <li>The App opens directly without an account, login, password, or biometric unlock; its local database key is managed automatically on the device.</li>
           <li>No advertising SDKs, analytics SDKs, or user-tracking components are included.</li>
         </ul>
       </div>
@@ -147,7 +147,6 @@
       <div class="section-body">
         <ul>
           <li><strong>Camera</strong> &mdash; QR code scanning and on-device timetable OCR (images stay on device).</li>
-          <li><strong>Biometrics</strong> &mdash; Vault unlock via Android BiometricPrompt hardware security.</li>
           <li><strong>Notifications &amp; Exact Alarms</strong> &mdash; Local attendance, task, rent, and borrow/lend reminders.</li>
           <li><strong>Internet</strong> &mdash; Google Drive backup, official college pages/syllabi, and NITH result lookup/caching.</li>
         </ul>
@@ -158,7 +157,7 @@
       <h2>5. Data Deletion &amp; Retention</h2>
       <div class="section-body">
         <ul>
-          <li>Delete individual entries or delete an entire encrypted space via <strong>Settings &rarr; Security &rarr; Delete this space permanently</strong>.</li>
+          <li>Delete individual entries anytime inside the App.</li>
           <li>Uninstalling the App permanently removes all locally stored data.</li>
           <li>Cloud backups can be removed in <strong>Settings &rarr; Data &rarr; Delete cloud backup</strong>.</li>
           <li>Contact the developer below to request removal of cached academic result records.</li>

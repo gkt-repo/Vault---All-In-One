@@ -8,11 +8,9 @@ import '../../core/utils/format.dart';
 import '../../core/utils/ids.dart';
 import '../../core/vault/media_store.dart';
 import '../../core/vault/picker_guard.dart';
-import '../../core/vault/pin_lock.dart';
 import '../../core/widgets/empty_state.dart';
 import '../../core/widgets/encrypted_image.dart';
 import '../../core/widgets/media_viewer.dart';
-import '../../core/widgets/pin_prompt.dart';
 
 class Note {
   final String id;
@@ -113,7 +111,7 @@ class _NotesScreenState extends State<NotesScreen> {
         if (_favoritesOnly && !n.favorite) return false;
         if (_search.isEmpty) return true;
         return n.title.toLowerCase().contains(_search.toLowerCase()) ||
-            (!n.locked && n.body.toLowerCase().contains(_search.toLowerCase()));
+            n.body.toLowerCase().contains(_search.toLowerCase());
       }).toList();
 
   @override
@@ -200,13 +198,12 @@ class _NotesScreenState extends State<NotesScreen> {
                     child: Icon(Icons.image_outlined, size: 15),
                   ),
                 if (n.favorite) const Icon(Icons.star, size: 16, color: Colors.amber),
-                if (n.locked) const Icon(Icons.lock, size: 16),
               ],
             ),
             const SizedBox(height: 6),
             Expanded(
               child: Text(
-                n.locked ? '🔒 Locked note' : (n.isChecklist ? _checklistPreview(n.body) : n.body),
+                n.isChecklist ? _checklistPreview(n.body) : n.body,
                 maxLines: 6,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -230,19 +227,6 @@ class _NotesScreenState extends State<NotesScreen> {
       .join('\n');
 
   Future<void> _open(Note note) async {
-    if (note.locked) {
-      if (!await PinLock.instance.isSet()) {
-        // A locked note must never open freely; without an app PIN there is
-        // nothing to verify against, so refuse and point the user to Settings.
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('Set an app PIN in Settings to open locked notes')));
-        return;
-      }
-      if (!mounted) return;
-      final ok = await promptForPin(context, title: 'Enter PIN');
-      if (!ok) return;
-    }
     if (!mounted) return;
     await Navigator.push(
       context,
@@ -315,23 +299,6 @@ class _NoteEditorState extends State<_NoteEditor> {
             IconButton(
               icon: Icon(_n.favorite ? Icons.star : Icons.star_border),
               onPressed: () => setState(() => _n.favorite = !_n.favorite),
-            ),
-            IconButton(
-              icon: Icon(_n.locked ? Icons.lock : Icons.lock_open),
-              onPressed: () async {
-                if (!_n.locked && !await PinLock.instance.isSet()) {
-                  if (!context.mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Set an app PIN in Settings before locking notes',
-                      ),
-                    ),
-                  );
-                  return;
-                }
-                if (mounted) setState(() => _n.locked = !_n.locked);
-              },
             ),
             PopupMenuButton<String>(
               onSelected: (v) async {

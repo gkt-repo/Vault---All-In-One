@@ -100,10 +100,10 @@
   </header>
 
   <div class="tldr">
-    <strong>In short:</strong> Your personal vault data (notes, passwords, expenses, attendance,
-    tasks, rent/loan records, and encrypted vault files) is stored <strong>encrypted on your
-    device</strong>. Network connections are used only when you deliberately use
-    <strong>Google Drive Cloud Backup</strong> (stored encrypted in your own Drive) or
+    <strong>In short:</strong> Your personal app data (notes, passwords, expenses, attendance,
+    tasks, rent/loan records, and saved files) is stored <strong>locally on your device</strong>.
+    Network connections are used only when you deliberately use
+    <strong>Google Drive Cloud Backup</strong> (stored encrypted with your backup passphrase in your own Drive) or
     <strong>College Info / NIT Hamirpur Result Lookup</strong>. We run no ads, no analytics,
     and no tracking SDKs.
   </div>
@@ -116,11 +116,11 @@
   <h2>1. Data Stored Locally on Your Device</h2>
   <p>All content you create in personal utilities &mdash; notes, expenses, wallets, attendance
   records, study plans, task reminders, borrow/lend and renter records, QR history, and Private
-  Vault files &mdash; is stored <strong>locally on your device</strong> inside a SQLCipher
-  encrypted database and AES-256-GCM encrypted media store.</p>
+  Vault files &mdash; is stored <strong>locally on your device</strong> in an app-local SQLCipher
+  database and AES-256-GCM media store.</p>
   <ul>
-    <li>Keys are derived with <strong>Argon2id</strong> and <strong>HKDF-SHA256</strong>, bound
-      to your passphrase and hardware-backed Android Keystore credentials.</li>
+    <li>The App opens directly without requiring an account, login, password, or biometric unlock;
+      its local database key is managed automatically on the device.</li>
     <li>Personal utility data is never uploaded to developer servers.</li>
   </ul>
 
@@ -161,8 +161,6 @@
         Images are processed locally and are not uploaded.</td></tr>
       <tr><td>Notifications &amp; Exact alarms</td><td>To deliver local reminders you configure
         (daily attendance alert, task reminders, rent due dates, and borrow/lend reminders).</td></tr>
-      <tr><td>Biometrics / fingerprint</td><td>To unlock your encrypted vault spaces via Android
-        BiometricPrompt. Biometric templates never leave Android&rsquo;s secure hardware.</td></tr>
       <tr><td>Photos &amp; files (picker)</td><td>To import files or PDFs you explicitly select
         into Private Vault, Notes, QR Tools, or PDF Tools.</td></tr>
       <tr><td>Run at startup</td><td>To restore scheduled local reminders after your device
@@ -184,9 +182,8 @@
 
   <h2>6. Data Retention &amp; Deletion</h2>
   <ul>
-    <li>Delete individual items or entire encrypted spaces anytime inside the App
-      (<strong>Settings &rarr; Security &rarr; Delete this space permanently</strong>).</li>
-    <li>Uninstalling the App removes all locally stored encrypted data from your device.</li>
+    <li>Delete individual items anytime inside the App.</li>
+    <li>Uninstalling the App removes all locally stored data from your device.</li>
     <li>Cloud backups can be deleted from <strong>Settings &rarr; Data &rarr; Delete cloud
       backup</strong> or via your Google Account settings.</li>
     <li>To request deletion of cached exam result records from the NITH result cache server,

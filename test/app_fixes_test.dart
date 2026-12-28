@@ -1,10 +1,9 @@
 import 'package:campus_vault/core/settings/settings_provider.dart';
+import 'package:campus_vault/core/shortcuts/feature_shortcut_controller.dart';
 import 'package:campus_vault/core/vault/crypto.dart';
-import 'package:campus_vault/core/vault/lock_settings.dart';
-import 'package:campus_vault/core/vault/vault_manager.dart';
 import 'package:campus_vault/core/vault/vault_session.dart';
-import 'package:campus_vault/features/auth/auth_gate.dart';
 import 'package:campus_vault/features/home/home_order_provider.dart';
+import 'package:campus_vault/features/home/home_screen.dart';
 import 'package:campus_vault/features/home/settings_sheet.dart';
 import 'package:campus_vault/features/registry.dart';
 import 'package:flutter/material.dart';
@@ -22,33 +21,41 @@ void main() {
     expect(picker.keywords, isNot(contains('wheel')));
   });
 
-  testWidgets('AuthGate displays CampusVault branding without errors', (
+  testWidgets('HomeScreen opens directly with no login, register, or guest UI', (
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     final settings = SettingsProvider(prefs);
     final session = VaultSession();
-    addTearDown(settings.dispose);
+    final shortcuts = FeatureShortcutController();
+    addTearDown(() {
+      shortcuts.dispose();
+      settings.dispose();
+    });
 
     await tester.pumpWidget(
       MultiProvider(
         providers: [
           ChangeNotifierProvider.value(value: settings),
           ChangeNotifierProvider<VaultSession>.value(value: session),
-          Provider(create: (_) => VaultManager(session)),
+          ChangeNotifierProvider<FeatureShortcutController>.value(
+            value: shortcuts,
+          ),
+          ChangeNotifierProvider(create: (_) => HomeOrderProvider(session)),
         ],
-        child: const MaterialApp(home: AuthGate()),
+        child: const MaterialApp(home: HomeScreen()),
       ),
     );
     await tester.pump();
 
-    expect(find.text('Vault'), findsOneWidget);
-    expect(find.text('CAMPUSVAULT'), findsOneWidget);
-    expect(find.text('Register new space'), findsOneWidget);
+    expect(find.text('CampusVault'), findsOneWidget);
+    expect(find.text('Login'), findsNothing);
+    expect(find.text('Register new space'), findsNothing);
+    expect(find.text('Continue as guest'), findsNothing);
   });
 
-  testWidgets('SettingsSheet displays updated version, 5m auto-lock fallback, 30m option, and App PIN', (
+  testWidgets('SettingsSheet displays General and Data tabs without Security controls', (
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
@@ -56,9 +63,10 @@ void main() {
     final settings = SettingsProvider(prefs);
     final session = VaultSession()
       ..onUnlocked(
-        slotIndex: 0,
+        slotIndex: -1,
         isGuest: false,
         masterKey: VaultCrypto.randomKey(),
+        autoUnlockEnabled: true,
       );
     addTearDown(() async {
       await session.lock();
@@ -71,7 +79,6 @@ void main() {
           ChangeNotifierProvider.value(value: settings),
           ChangeNotifierProvider<VaultSession>.value(value: session),
           ChangeNotifierProvider(create: (_) => HomeOrderProvider(session)),
-          Provider(create: (_) => VaultManager(session)),
         ],
         child: MaterialApp(
           home: Scaffold(
@@ -89,20 +96,80 @@ void main() {
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('Version 3.0.0'), findsOneWidget);
+    expect(find.text('General'), findsOneWidget);
+    expect(find.text('Data'), findsOneWidget);
+    expect(find.text('Security'), findsNothing);
+    expect(find.textContaining('Version 4.0.0'), findsOneWidget);
+    expect(find.text('Auto-lock timer'), findsNothing);
+    expect(find.text('App PIN'), findsNothing);
+    expect(find.text('Startup authentication'), findsNothing);
+    expect(find.text('Lock space'), findsNothing);
 
-    await tester.tap(find.text('Security'));
+    await tester.tap(find.text('Data'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Auto-lock timer'), findsOneWidget);
-    expect(
-      find.text('After ${LockSettings.defaultIdleMinutes} minutes of inactivity'),
-      findsOneWidget,
+    expect(find.text('Export backup'), findsOneWidget);
+    expect(find.text('Import backup'), findsOneWidget);
+    expect(find.text('CLOUD BACKUP (GOOGLE DRIVE)'), findsOneWidget);
+    expect(find.text('Backup unavailable in guest mode'), findsNothing);
+  });
+
+  test('VaultSession skips background lock only for auto-unlock real spaces', () async {
+    final session = VaultSession();
+    expect(session.autoUnlockEnabled, isFalse);
+    expect(session.shouldLockOnBackground, isTrue);
+
+    // Real space requiring authentication still locks on background.
+    session.onUnlocked(
+      slotIndex: 0,
+      isGuest: false,
+      masterKey: VaultCrypto.randomKey(),
     );
-    expect(find.text('App PIN'), findsOneWidget);
+    expect(session.autoUnlockEnabled, isFalse);
+    expect(session.shouldLockOnBackground, isTrue);
 
-    await tester.tap(find.text('Auto-lock timer'));
-    await tester.pumpAndSettle();
-    expect(find.text('After 30 minutes'), findsOneWidget);
+    // Enabling auto-unlock keeps the session open across backgrounding without
+    // triggering extra session listeners (such as backup runs).
+    var notifications = 0;
+    session.addListener(() => notifications++);
+    session.setAutoUnlockEnabled(true);
+    expect(session.autoUnlockEnabled, isTrue);
+    expect(session.shouldLockOnBackground, isFalse);
+    expect(notifications, 0);
+
+    // Disabling auto-unlock immediately restores background locking.
+    session.setAutoUnlockEnabled(false);
+    expect(session.autoUnlockEnabled, isFalse);
+    expect(session.shouldLockOnBackground, isTrue);
+    expect(notifications, 0);
+
+    // Unlocking directly with auto-unlock sets the flag synchronously.
+    session.onUnlocked(
+      slotIndex: -1,
+      isGuest: false,
+      masterKey: VaultCrypto.randomKey(),
+      autoUnlockEnabled: true,
+    );
+    expect(session.autoUnlockEnabled, isTrue);
+    expect(session.shouldLockOnBackground, isFalse);
+
+    // Locking clears the flag.
+    await session.lock();
+    expect(session.autoUnlockEnabled, isFalse);
+    expect(session.shouldLockOnBackground, isTrue);
+
+    // Guest sessions always lock/wipe on background even if true is passed.
+    session.onUnlocked(
+      isGuest: true,
+      masterKey: VaultCrypto.randomKey(),
+      autoUnlockEnabled: true,
+    );
+    expect(session.autoUnlockEnabled, isFalse);
+    expect(session.shouldLockOnBackground, isTrue);
+    session.setAutoUnlockEnabled(true);
+    expect(session.autoUnlockEnabled, isFalse);
+    expect(session.shouldLockOnBackground, isTrue);
+
+    await session.lock();
   });
 }

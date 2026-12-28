@@ -14,18 +14,23 @@ import 'core/notifications/notification_service.dart';
 import 'core/settings/settings_provider.dart';
 import 'core/shortcuts/feature_shortcut_controller.dart';
 import 'core/theme/app_theme.dart';
-import 'core/vault/lock_settings.dart';
-import 'core/vault/picker_guard.dart';
 import 'core/vault/vault_manager.dart';
 import 'core/vault/vault_session.dart';
-import 'features/auth/auth_gate.dart';
 import 'features/home/home_order_provider.dart';
+import 'features/home/home_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await _applyHighRefreshRate();
   final prefs = await SharedPreferences.getInstance();
   final settings = SettingsProvider(prefs);
+  final session = VaultSession();
+  final vaultManager = VaultManager(session);
+  try {
+    await vaultManager.openDefaultSpace();
+  } catch (e, st) {
+    debugPrint('Failed to open local workspace: $e\n$st');
+  }
   // Fix 1: Schedule the daily 5 PM attendance reminder at startup so it fires
   // even on days the user never opens the Attendance screen.
   // scheduleAttendanceReminder() calls init() internally, so no separate init()
@@ -45,7 +50,14 @@ Future<void> main() async {
       NotificationService.instance.init(),
     ); // still init for task, rent, and borrow/lend reminders
   }
-  runApp(AllInOneApp(prefs: prefs, settings: settings));
+  runApp(
+    AllInOneApp(
+      prefs: prefs,
+      settings: settings,
+      session: session,
+      vaultManager: vaultManager,
+    ),
+  );
   unawaited(CloudBackupService.restoreSignIn());
   unawaited(AutoBackupManager.configure(settings));
   unawaited(settings.initializeScreenshotProtection());
@@ -65,44 +77,36 @@ Future<void> _applyHighRefreshRate() async {
 class AllInOneApp extends StatefulWidget {
   final SharedPreferences prefs;
   final SettingsProvider settings;
-  const AllInOneApp({super.key, required this.prefs, required this.settings});
+  final VaultSession session;
+  final VaultManager vaultManager;
+  const AllInOneApp({
+    super.key,
+    required this.prefs,
+    required this.settings,
+    required this.session,
+    required this.vaultManager,
+  });
 
   @override
   State<AllInOneApp> createState() => _AllInOneAppState();
 }
 
 class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
-  // Owned here (not in a provider `create`) so the lifecycle observer can lock
-  // the session when the app is backgrounded.
-  late final VaultSession _session;
   late final FeatureShortcutController _featureShortcuts;
-
-  // Root navigator. On lock we pop every pushed feature screen (Notes, Vault,
-  // Bills…) back to the auth gate — otherwise a screen opened with
-  // Navigator.push stays stacked above the gate with its decrypted content
-  // still in widget state, defeating the whole point of locking.
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
-
-  // Foreground idle auto-lock. Lock-on-background already covers a backgrounded
-  // app; this covers an unlocked app left untouched in the foreground. The
-  // per-space timeout is loaded on unlock; 0 disables the idle timer.
-  Timer? _idleTimer;
   Timer? _backupTimer;
-  DateTime _lastInteraction = DateTime.now();
-  int _idleMinutes = 0;
   bool _playStoreUpdateCheckStarted = false;
-
-  static const Duration _idleCheckInterval = Duration(seconds: 15);
 
   @override
   void initState() {
     super.initState();
-    _session = VaultSession();
     _featureShortcuts = FeatureShortcutController();
-    _session.addListener(_onSessionChanged);
-    LockSettings.changes.addListener(_onLockSettingsChanged);
+    widget.session.addListener(_onSessionChanged);
     WidgetsBinding.instance.addObserver(this);
     unawaited(_featureShortcuts.initialize());
+    if (widget.session.isUnlocked) {
+      _startBackupLoop();
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_checkForPlayStoreUpdate());
       unawaited(_applyHighRefreshRate());
@@ -111,53 +115,39 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    _idleTimer?.cancel();
     _backupTimer?.cancel();
-    _session.removeListener(_onSessionChanged);
-    LockSettings.changes.removeListener(_onLockSettingsChanged);
+    widget.session.removeListener(_onSessionChanged);
     _featureShortcuts.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
-  void _onLockSettingsChanged() {
-    if (_session.isUnlocked) {
-      unawaited(_startIdleWatch());
-    }
-  }
-
-  /// Start the idle watchdog when a space unlocks, stop it when it locks.
   void _onSessionChanged() {
-    if (_session.isUnlocked) {
-      _startIdleWatch();
-      if (!_session.isGuest) {
-        unawaited(_prepareBackup());
-        _backupTimer?.cancel();
-        _backupTimer = Timer.periodic(const Duration(minutes: 5), (_) {
-          unawaited(_prepareBackup());
-        });
-      }
+    if (widget.session.isUnlocked) {
+      _startBackupLoop();
     } else {
       _backupTimer?.cancel();
       _backupTimer = null;
       widget.settings.activateBackupScope(null);
-      _idleTimer?.cancel();
-      _idleTimer = null;
-      // Locked: unwind any pushed feature screens so the user lands on the auth
-      // gate, not on a now-defunct screen still showing decrypted state (whose
-      // DB access would throw StateError('No active space')).
-      _navigatorKey.currentState?.popUntil((r) => r.isFirst);
     }
   }
 
+  void _startBackupLoop() {
+    if (!widget.session.isUnlocked) return;
+    unawaited(_prepareBackup());
+    _backupTimer?.cancel();
+    _backupTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+      unawaited(_prepareBackup());
+    });
+  }
+
   Future<void> _prepareBackup() async {
-    if (!_session.isUnlocked || _session.isGuest) return;
-    final key = _session.masterKey;
+    if (!widget.session.isUnlocked) return;
+    final key = widget.session.masterKey;
     bool isCurrent() =>
         mounted &&
-        _session.isUnlocked &&
-        !_session.isGuest &&
-        identical(_session.masterKey, key);
+        widget.session.isUnlocked &&
+        identical(widget.session.masterKey, key);
     try {
       final scope = await AutoBackupManager.backupId();
       if (!isCurrent()) return;
@@ -168,28 +158,9 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
         isSessionCurrent: isCurrent,
       );
     } catch (_) {
-      // Locking while a snapshot is being prepared invalidates the DB handle.
+      // Ignore snapshot failures while the workspace is closing or unavailable.
     }
   }
-
-  Future<void> _startIdleWatch() async {
-    _lastInteraction = DateTime.now();
-    _idleMinutes = await LockSettings.idleMinutes();
-    if (!mounted || !_session.isUnlocked) return;
-    _idleTimer?.cancel();
-    if (_idleMinutes <= 0) return; // "Only when backgrounded"
-    _idleTimer = Timer.periodic(_idleCheckInterval, (_) {
-      if (!_session.isUnlocked) return;
-      final idleFor = DateTime.now().difference(_lastInteraction);
-      if (idleFor >= Duration(minutes: _idleMinutes)) {
-        _idleTimer?.cancel();
-        _idleTimer = null;
-        _session.lock();
-      }
-    });
-  }
-
-  void _recordInteraction([_]) => _lastInteraction = DateTime.now();
 
   Future<void> _checkForPlayStoreUpdate() async {
     if (_playStoreUpdateCheckStarted || kIsWeb || !Platform.isAndroid) return;
@@ -218,15 +189,6 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Lock-on-background: when the app leaves the foreground, tear down the
-    // unlocked space (closes the DB, zeroes keys, wipes a guest space). The
-    // user must re-authenticate on return. Guarded on isUnlocked so this never
-    // interferes with the auth/biometric flow before a space is open.
-    if (state == AppLifecycleState.paused &&
-        _session.isUnlocked &&
-        !PickerGuard.isActive) {
-      _session.lock();
-    }
     if (state == AppLifecycleState.resumed) {
       unawaited(_applyHighRefreshRate());
       unawaited(widget.settings.reload());
@@ -239,12 +201,12 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider.value(value: widget.settings),
-        ChangeNotifierProvider<VaultSession>.value(value: _session),
+        ChangeNotifierProvider<VaultSession>.value(value: widget.session),
         ChangeNotifierProvider<FeatureShortcutController>.value(
           value: _featureShortcuts,
         ),
-        ChangeNotifierProvider(create: (_) => HomeOrderProvider(_session)),
-        Provider(create: (_) => VaultManager(_session)),
+        ChangeNotifierProvider(create: (_) => HomeOrderProvider(widget.session)),
+        Provider<VaultManager>.value(value: widget.vaultManager),
       ],
       child: Consumer<SettingsProvider>(
         builder: (context, settings, _) => MaterialApp(
@@ -254,15 +216,7 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
           darkTheme: AppTheme.dark(),
           themeMode: settings.themeMode,
           navigatorKey: _navigatorKey,
-          // Any pointer activity resets the idle countdown. Listener observes
-          // without absorbing events, so it never interferes with the UI.
-          builder: (context, child) => Listener(
-            onPointerDown: _recordInteraction,
-            onPointerMove: _recordInteraction,
-            onPointerSignal: _recordInteraction,
-            child: child,
-          ),
-          home: const AuthGate(),
+          home: const HomeScreen(),
         ),
       ),
     );

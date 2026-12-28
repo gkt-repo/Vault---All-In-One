@@ -14,6 +14,7 @@ import 'pin_lock.dart';
 class VaultSession extends ChangeNotifier {
   int? _slotIndex;
   bool _isGuest = false;
+  bool _autoUnlockEnabled = false;
   String? _guestDbPath;
   String? _guestMediaDir;
   Uint8List? _masterKey;
@@ -23,6 +24,17 @@ class VaultSession extends ChangeNotifier {
 
   /// True when the open space is the throwaway guest space.
   bool get isGuest => _isGuest;
+
+  /// True when the open real space is configured for auto-unlock (no startup
+  /// authentication). Always false when locked or in a guest space.
+  bool get autoUnlockEnabled =>
+      !_isGuest && _slotIndex != null && _autoUnlockEnabled;
+
+  /// True when leaving the app in the background should lock the session.
+  /// Guest spaces and spaces requiring startup authentication always lock;
+  /// real spaces with auto-unlock enabled stay open so navigation and screen
+  /// state are preserved across app switches.
+  bool get shouldLockOnBackground => _isGuest || !autoUnlockEnabled;
 
   /// Slot index of the open real space, or null for guest / locked.
   int? get slotIndex => _slotIndex;
@@ -39,13 +51,21 @@ class VaultSession extends ChangeNotifier {
     String? guestDbPath,
     String? guestMediaDir,
     required Uint8List masterKey,
+    bool autoUnlockEnabled = false,
   }) {
     _slotIndex = slotIndex;
     _isGuest = isGuest;
+    _autoUnlockEnabled = !isGuest && slotIndex != null && autoUnlockEnabled;
     _guestDbPath = guestDbPath;
     _guestMediaDir = guestMediaDir;
     _masterKey = masterKey;
     notifyListeners();
+  }
+
+  /// Sync whether the active real space has auto-unlock enabled without
+  /// firing [notifyListeners] (avoiding extra rebuilds or backup runs).
+  void setAutoUnlockEnabled(bool enabled) {
+    _autoUnlockEnabled = !_isGuest && _slotIndex != null && enabled;
   }
 
   /// Lock the current space: close the DB, wipe the in-memory key, and — if this
@@ -72,6 +92,7 @@ class VaultSession extends ChangeNotifier {
 
     _slotIndex = null;
     _isGuest = false;
+    _autoUnlockEnabled = false;
     _guestDbPath = null;
     _guestMediaDir = null;
     notifyListeners();

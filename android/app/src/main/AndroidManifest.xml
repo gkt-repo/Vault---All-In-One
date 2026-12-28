@@ -6,8 +6,6 @@
          verified official college pages; Cloud Backup uses Google Drive appDataFolder. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
-    <!-- Vault 2FA: fingerprint-bound Keystore key -->
-    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- User-approved exact alarms (with automatic inexact fallback if revoked)
          so attendance, task, rent, and borrow/lend reminders stay reliable. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

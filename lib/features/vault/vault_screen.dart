@@ -9,9 +9,7 @@ import '../../core/utils/format.dart';
 import '../../core/utils/ids.dart';
 import '../../core/vault/media_store.dart';
 import '../../core/vault/picker_guard.dart';
-import '../../core/vault/pin_lock.dart';
 import '../../core/widgets/empty_state.dart';
-import '../../core/widgets/pin_prompt.dart';
 
 /// Category buckets by file extension, used to pick a display icon.
 const _categories = <String, List<String>>{
@@ -130,15 +128,6 @@ class _VaultScreenState extends State<VaultScreen> {
   }
 
   Future<void> _init() async {
-    // PIN gate: if a PIN is set, require it before showing vault contents.
-    if (await PinLock.instance.isSet()) {
-      if (!mounted) return;
-      final ok = await promptForPin(context, title: 'Enter app PIN');
-      if (!ok) {
-        if (mounted) Navigator.pop(context);
-        return;
-      }
-    }
     _unlocked = true;
     await _load();
   }

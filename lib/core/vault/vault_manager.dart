@@ -52,6 +52,8 @@ class VaultManager {
   // files are never converted to plaintext.
   static const String _kAutoUnlockSlot = 'vault.auto_unlock.slot';
   static const String _kAutoUnlockMaster = 'vault.auto_unlock.master';
+  // Automatic key for the direct-launch workspace (no login/password flow).
+  static const String _kDefaultMaster = 'vault.default.master';
 
   static const String _legacyDbName = 'all_in_one.db';
 
@@ -82,6 +84,9 @@ class VaultManager {
     final pepper = await _pepper();
     try {
       await _saveAutoUnlock(idx, master, pepper);
+      if (!session.isGuest && session.slotIndex == idx) {
+        session.setAutoUnlockEnabled(true);
+      }
     } finally {
       VaultCrypto.zero(pepper);
     }
@@ -113,6 +118,55 @@ class VaultManager {
     await _verifyCurrentCredentials(idx, password);
     if ((await _autoUnlockSlot()) == idx) {
       await _clearAutoUnlock();
+      if (!session.isGuest && session.slotIndex == idx) {
+        session.setAutoUnlockEnabled(false);
+      }
+    }
+  }
+
+  /// Open the user's workspace directly on app startup without login, password,
+  /// registration, or biometric prompts.
+  ///
+  /// Reuses any existing auto-unlock space first so upgraded installs keep
+  /// their existing data and media intact. Otherwise opens (or creates) a
+  /// dedicated `default_space.db` without touching any legacy password-locked
+  /// `space_<n>.db` files.
+  Future<void> openDefaultSpace() async {
+    if (session.isUnlocked) return;
+    if (await autoUnlock()) return;
+
+    final existingHex = await _secure.read(_kDefaultMaster);
+    final hasKey = existingHex != null && existingHex.isNotEmpty;
+    Uint8List? master;
+    var handedOff = false;
+    try {
+      master = hasKey ? _unhex(existingHex) : VaultCrypto.randomKey();
+      final dbKey = VaultCrypto.dbKeyFromMasterKey(master);
+      final dir = await getApplicationSupportDirectory();
+      final dbPath = p.join(dir.path, 'default_space.db');
+      final mediaDir = p.join(dir.path, 'media_default');
+
+      if (!hasKey) {
+        await _secure.write(_kDefaultMaster, _hex(master));
+      }
+      if (!await File(dbPath).exists()) {
+        await _migrateLegacyInto(dbPath, dbKey);
+      }
+
+      await AppDatabase.instance.openSpace(dbPath, key: dbKey);
+      await _openMedia(master, mediaDir);
+      await _afterUnlock(master, isGuest: false);
+      session.onUnlocked(
+        slotIndex: -1,
+        isGuest: false,
+        masterKey: master,
+        autoUnlockEnabled: true,
+      );
+      handedOff = true;
+    } finally {
+      if (!handedOff && master != null) {
+        VaultCrypto.zero(master);
+      }
     }
   }
 
@@ -140,7 +194,12 @@ class VaultManager {
       await AppDatabase.instance.openSpace(await _spaceDbPath(idx), key: dbKey);
       await _openMedia(master, await _spaceMediaDir(idx));
       await _afterUnlock(master, isGuest: false);
-      session.onUnlocked(slotIndex: idx, isGuest: false, masterKey: master);
+      session.onUnlocked(
+        slotIndex: idx,
+        isGuest: false,
+        masterKey: master,
+        autoUnlockEnabled: true,
+      );
       master = null; // VaultSession now owns and wipes this buffer.
       return true;
     } catch (_) {
@@ -227,7 +286,12 @@ class VaultManager {
       // Registration has already verified the password and fingerprint, so
       // save the auto-open key without asking for a second biometric check.
       await _saveAutoUnlock(idx, masterKey, pepper);
-      session.onUnlocked(slotIndex: idx, isGuest: false, masterKey: masterKey);
+      session.onUnlocked(
+        slotIndex: idx,
+        isGuest: false,
+        masterKey: masterKey,
+        autoUnlockEnabled: true,
+      );
       handedOff = true;
     } finally {
       _zeroAll([
@@ -304,8 +368,14 @@ class VaultManager {
       await AppDatabase.instance.openSpace(path, key: dbKey);
       await _openMedia(masterKey, await _spaceMediaDir(i));
       await _afterUnlock(masterKey, isGuest: false);
+      final autoUnlock = (await _autoUnlockSlot()) == i;
       VaultCrypto.zero(bioSecret);
-      session.onUnlocked(slotIndex: i, isGuest: false, masterKey: masterKey);
+      session.onUnlocked(
+        slotIndex: i,
+        isGuest: false,
+        masterKey: masterKey,
+        autoUnlockEnabled: autoUnlock,
+      );
       return;
     }
 

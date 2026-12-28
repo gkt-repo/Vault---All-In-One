@@ -71,7 +71,7 @@ class SettingsProvider extends ChangeNotifier {
   }
 
   bool get screenshotProtection =>
-      _prefs.getBool(_kScreenshotProtection) ?? true;
+      _prefs.getBool(_kScreenshotProtection) ?? false;
   set screenshotProtection(bool value) {
     _prefs.setBool(_kScreenshotProtection, value);
     unawaited(_applyScreenshotProtection(value));
