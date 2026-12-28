@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:campus_vault/features/college/college_models.dart';
@@ -621,50 +622,64 @@ void main() {
   });
 
   group('NithBatchPrefetcher', () {
-    test('bucketNeighbors computes 5-roll buckets starting at 001', () {
-      expect(NithBatchPrefetcher.bucketNeighbors('24bcs000'), [
-        '24BCS001',
-        '24BCS002',
-        '24BCS003',
-        '24BCS004',
-        '24BCS005',
-      ]);
-      expect(NithBatchPrefetcher.bucketNeighbors('24BCS001'), [
-        '24BCS002',
-        '24BCS003',
-        '24BCS004',
-        '24BCS005',
-      ]);
-      expect(NithBatchPrefetcher.bucketNeighbors('24BCS042'), [
-        '24BCS041',
-        '24BCS043',
-        '24BCS044',
-        '24BCS045',
-      ]);
-      expect(NithBatchPrefetcher.bucketNeighbors('24BCS099'), [
-        '24BCS096',
-        '24BCS097',
-        '24BCS098',
-        '24BCS100',
-      ]);
-      expect(NithBatchPrefetcher.bucketNeighbors('24MCS003'), [
-        '24MCS001',
-        '24MCS002',
-        '24MCS004',
-        '24MCS005',
-      ]);
-      expect(NithBatchPrefetcher.bucketNeighbors('24BCS'), isEmpty);
+    test('defaults to batchSize 20 and 2-second stepDelay', () {
+      expect(NithBatchPrefetcher.batchSize, 20);
+      expect(NithBatchPrefetcher.stepDelay, const Duration(seconds: 2));
+    });
+
+    test('nextRollNumbers computes next 20 sequential rolls starting at 001', () {
+      expect(
+        NithBatchPrefetcher.nextRollNumbers('24bma001'),
+        List.generate(
+          20,
+          (i) => '24BMA${(i + 2).toString().padLeft(3, '0')}',
+        ),
+      );
+      expect(
+        NithBatchPrefetcher.nextRollNumbers('24bcs000'),
+        List.generate(
+          20,
+          (i) => '24BCS${(i + 1).toString().padLeft(3, '0')}',
+        ),
+      );
+      expect(
+        NithBatchPrefetcher.nextRollNumbers('24BCS095'),
+        List.generate(
+          20,
+          (i) => '24BCS${(i + 96).toString().padLeft(3, '0')}',
+        ),
+      );
+      expect(
+        NithBatchPrefetcher.nextRollNumbers('24MCS003'),
+        List.generate(
+          20,
+          (i) => '24MCS${(i + 4).toString().padLeft(3, '0')}',
+        ),
+      );
+      expect(NithBatchPrefetcher.nextRollNumbers('24BCS'), isEmpty);
+      expect(
+        NithBatchPrefetcher.nextRollNumbers('24BMA001', count: 0),
+        isEmpty,
+      );
     });
 
     test(
-      'prefetchBucket skips already cached rolls, stops on 2 misses, and avoids re-scanning in same session',
+      'prefetchNext skips cached rolls to load next 20 uncached rolls and advances on repeat search',
       () async {
         NithBatchPrefetcher.stepDelay = Duration.zero;
+        final cachedInDb = <String>{
+          '24BMA001',
+          '24BMA002',
+          '24BMA003',
+          '24BMA004',
+          '24BMA005',
+          '24BMA006',
+        };
         final scraped = <String>[];
         final submitted = <String>[];
 
         ResultApiService.testCheckCacheOverride = (rollNo) async {
-          if (rollNo == '24BCS061') {
+          if (cachedInDb.contains(rollNo)) {
             return ResultApiResponse(
               cached: true,
               source: 'CACHE',
@@ -675,6 +690,58 @@ void main() {
         };
         NithResultScraper.testFetchOverride = (rollNo, _) async {
           scraped.add(rollNo);
+          return NithResultScraper.parseResultPage(
+            rollNo,
+            _sampleResultOneSemHtml.replaceAll('24BCS001', rollNo),
+          );
+        };
+        ResultApiService.testSubmitToCacheOverride = (payload) async {
+          final roll = payload['rollNo'] as String;
+          submitted.add(roll);
+          cachedInDb.add(roll);
+          return true;
+        };
+
+        // 24BMA001..006 are already in DB -> fetches 007..026 (20 uncached).
+        final savedFirst = await NithBatchPrefetcher.prefetchNext(
+          rollNo: '24BMA001',
+          year: '24',
+        );
+        final expectedFirst = List.generate(
+          20,
+          (i) => '24BMA${(i + 7).toString().padLeft(3, '0')}',
+        );
+        expect(savedFirst, 20);
+        expect(scraped, expectedFirst);
+        expect(submitted, expectedFirst);
+
+        // Searching 24BMA001 again skips 002..026 and loads 027..046.
+        scraped.clear();
+        submitted.clear();
+        final savedSecond = await NithBatchPrefetcher.prefetchNext(
+          rollNo: '24BMA001',
+          year: '24',
+        );
+        final expectedSecond = List.generate(
+          20,
+          (i) => '24BMA${(i + 27).toString().padLeft(3, '0')}',
+        );
+        expect(savedSecond, 20);
+        expect(scraped, expectedSecond);
+        expect(submitted, expectedSecond);
+      },
+    );
+
+    test(
+      'prefetchNext stops on 2 consecutive notFound rolls and remembers them on re-run',
+      () async {
+        NithBatchPrefetcher.stepDelay = Duration.zero;
+        final scraped = <String>[];
+
+        ResultApiService.testCheckCacheOverride = (_) async =>
+            const ResultApiResponse(cached: false, source: 'NITH');
+        NithResultScraper.testFetchOverride = (rollNo, _) async {
+          scraped.add(rollNo);
           if (rollNo == '24BCS063' || rollNo == '24BCS064') {
             return const NithScrapeOutcome.notFound();
           }
@@ -683,63 +750,353 @@ void main() {
             _sampleResultOneSemHtml.replaceAll('24BCS001', rollNo),
           );
         };
-        ResultApiService.testSubmitToCacheOverride = (payload) async {
-          submitted.add(payload['rollNo'] as String);
-          return true;
-        };
+        ResultApiService.testSubmitToCacheOverride = (_) async => true;
 
-        // 24BCS062 triggers bucket 061, 063, 064, 065.
-        // 061 is cached (skipped), 063 & 064 are notFound -> stops before 065.
-        final savedFirst = await NithBatchPrefetcher.prefetchBucket(
+        final savedFirst = await NithBatchPrefetcher.prefetchNext(
           rollNo: '24BCS062',
           year: '24',
         );
         expect(savedFirst, 0);
         expect(scraped, ['24BCS063', '24BCS064']);
-        expect(submitted, isEmpty);
 
-        // Next, search 24BCS001 -> 002..005 all uncached & valid.
         scraped.clear();
-        final savedSecond = await NithBatchPrefetcher.prefetchBucket(
-          rollNo: '24BCS001',
+        final savedSecond = await NithBatchPrefetcher.prefetchNext(
+          rollNo: '24BCS062',
           year: '24',
         );
-        expect(savedSecond, 4);
-        expect(scraped, ['24BCS002', '24BCS003', '24BCS004', '24BCS005']);
-        expect(submitted, ['24BCS002', '24BCS003', '24BCS004', '24BCS005']);
-
-        // Re-running 24BCS001 in same session does not re-scrape 002..005.
-        scraped.clear();
-        final savedThird = await NithBatchPrefetcher.prefetchBucket(
-          rollNo: '24BCS001',
-          year: '24',
-        );
-        expect(savedThird, 0);
+        expect(savedSecond, 0);
         expect(scraped, isEmpty);
       },
     );
 
-    test('prefetchBucket aborts immediately on backend ERROR', () async {
+    test('prefetchNext aborts immediately on RATE_LIMITED and after 2 backend ERRORs', () async {
       NithBatchPrefetcher.stepDelay = Duration.zero;
+      var checkCount = 0;
       var scrapeCount = 0;
 
-      ResultApiService.testCheckCacheOverride = (_) async =>
-          const ResultApiResponse(cached: false, source: 'ERROR');
+      ResultApiService.testCheckCacheOverride = (_) async {
+        checkCount++;
+        return const ResultApiResponse(cached: false, source: 'RATE_LIMITED');
+      };
       NithResultScraper.testFetchOverride = (_, _) async {
         scrapeCount++;
         return const NithScrapeOutcome.notFound();
       };
 
-      final saved = await NithBatchPrefetcher.prefetchBucket(
-        rollNo: '24BCS011',
-        year: '24',
+      expect(
+        await NithBatchPrefetcher.prefetchNext(rollNo: '24BCS011', year: '24'),
+        0,
       );
-      expect(saved, 0);
+      expect(checkCount, 1);
+      expect(scrapeCount, 0);
+
+      checkCount = 0;
+      ResultApiService.testCheckCacheOverride = (_) async {
+        checkCount++;
+        return const ResultApiResponse(cached: false, source: 'ERROR');
+      };
+      expect(
+        await NithBatchPrefetcher.prefetchNext(rollNo: '24BCS011', year: '24'),
+        0,
+      );
+      expect(checkCount, 2);
       expect(scrapeCount, 0);
     });
 
+    test(
+      'prefetchNext tolerates a single transient error and does not blacklist failed rolls',
+      () async {
+        NithBatchPrefetcher.stepDelay = Duration.zero;
+        var failNetworkRolls = <String>{'24BMA002'};
+        var failSaveRolls = <String>{};
+        final scraped = <String>[];
+
+        ResultApiService.testCheckCacheOverride = (_) async =>
+            const ResultApiResponse(cached: false, source: 'NITH');
+        NithResultScraper.testFetchOverride = (rollNo, _) async {
+          scraped.add(rollNo);
+          if (failNetworkRolls.contains(rollNo)) {
+            return const NithScrapeOutcome.networkError('Temporary failure');
+          }
+          return NithResultScraper.parseResultPage(
+            rollNo,
+            _sampleResultOneSemHtml.replaceAll('24BCS001', rollNo),
+          );
+        };
+        ResultApiService.testSubmitToCacheOverride = (payload) async =>
+            !failSaveRolls.contains(payload['rollNo']);
+
+        // Single networkError on 24BMA002 does not kill the remaining 19 rolls.
+        expect(
+          await NithBatchPrefetcher.prefetchNext(rollNo: '24BMA001', year: '24'),
+          19,
+        );
+        expect(scraped.first, '24BMA002');
+        expect(scraped.last, '24BMA021');
+
+        // 2 consecutive networkErrors stop without blacklisting.
+        NithBatchPrefetcher.resetForTesting();
+        NithBatchPrefetcher.stepDelay = Duration.zero;
+        scraped.clear();
+        failNetworkRolls = {'24BMA002', '24BMA003'};
+        expect(
+          await NithBatchPrefetcher.prefetchNext(rollNo: '24BMA001', year: '24'),
+          0,
+        );
+        expect(scraped, ['24BMA002', '24BMA003']);
+
+        // 2 consecutive failed saves stop without blacklisting.
+        scraped.clear();
+        failNetworkRolls = {};
+        failSaveRolls = {'24BMA002', '24BMA003'};
+        expect(
+          await NithBatchPrefetcher.prefetchNext(rollNo: '24BMA001', year: '24'),
+          0,
+        );
+        expect(scraped, ['24BMA002', '24BMA003']);
+
+        // Once healthy, 24BMA002 is retried and saved along with the next 19.
+        scraped.clear();
+        failSaveRolls = {};
+        expect(
+          await NithBatchPrefetcher.prefetchNext(rollNo: '24BMA001', year: '24'),
+          20,
+        );
+        expect(scraped.first, '24BMA002');
+        expect(scraped.last, '24BMA021');
+      },
+    );
+
+    test(
+      'FIFO queue processes multiple searches sequentially (24BCE080, 24BMA002, 23BEE007 -> 60 rolls) without overlap',
+      () async {
+        NithBatchPrefetcher.stepDelay = Duration.zero;
+        final scraped = <String>[];
+        var concurrentScrapes = 0;
+        var maxConcurrentScrapes = 0;
+
+        ResultApiService.testCheckCacheOverride = (_) async =>
+            const ResultApiResponse(cached: false, source: 'NITH');
+        NithResultScraper.testFetchOverride = (rollNo, _) async {
+          concurrentScrapes++;
+          if (concurrentScrapes > maxConcurrentScrapes) {
+            maxConcurrentScrapes = concurrentScrapes;
+          }
+          scraped.add(rollNo);
+          try {
+            await Future<void>.delayed(Duration.zero);
+            return NithResultScraper.parseResultPage(
+              rollNo,
+              _sampleResultOneSemHtml.replaceAll('24BCS001', rollNo),
+            );
+          } finally {
+            concurrentScrapes--;
+          }
+        };
+        ResultApiService.testSubmitToCacheOverride = (_) async => true;
+
+        final f1 = NithBatchPrefetcher.prefetchNext(
+          rollNo: '24BCE080',
+          year: '24',
+        );
+        final f2 = NithBatchPrefetcher.prefetchNext(
+          rollNo: '24BMA002',
+          year: '24',
+        );
+        final f3 = NithBatchPrefetcher.prefetchNext(
+          rollNo: '23BEE007',
+          year: '23',
+        );
+        // Duplicate while queued shares the existing job instead of adding 20 more.
+        final f2Dup = NithBatchPrefetcher.prefetchNext(
+          rollNo: '24bma002',
+          year: '24',
+        );
+
+        expect(await f1, 20);
+        expect(await f2, 20);
+        expect(await f2Dup, 20);
+        expect(await f3, 20);
+        expect(maxConcurrentScrapes, 1);
+        expect(scraped, [
+          ...List.generate(20, (i) => '24BCE${(81 + i).toString().padLeft(3, '0')}'),
+          ...List.generate(20, (i) => '24BMA${(3 + i).toString().padLeft(3, '0')}'),
+          ...List.generate(20, (i) => '23BEE${(8 + i).toString().padLeft(3, '0')}'),
+        ]);
+      },
+    );
+
+    test(
+      'end of branch (24BMA045 max 050) stops only that job and moves on to queued 24BEE007',
+      () async {
+        NithBatchPrefetcher.stepDelay = Duration.zero;
+        final scraped = <String>[];
+
+        ResultApiService.testCheckCacheOverride = (_) async =>
+            const ResultApiResponse(cached: false, source: 'NITH');
+        NithResultScraper.testFetchOverride = (rollNo, _) async {
+          scraped.add(rollNo);
+          if (rollNo.startsWith('24BMA')) {
+            final num = int.parse(rollNo.substring(5));
+            if (num > 50) return const NithScrapeOutcome.notFound();
+          }
+          if (rollNo.startsWith('24BEE')) {
+            final num = int.parse(rollNo.substring(5));
+            if (num > 100) return const NithScrapeOutcome.notFound();
+          }
+          return NithResultScraper.parseResultPage(
+            rollNo,
+            _sampleResultOneSemHtml.replaceAll('24BCS001', rollNo),
+          );
+        };
+        ResultApiService.testSubmitToCacheOverride = (_) async => true;
+
+        final bmaFuture = NithBatchPrefetcher.prefetchNext(
+          rollNo: '24BMA045',
+          year: '24',
+        );
+        final beeFuture = NithBatchPrefetcher.prefetchNext(
+          rollNo: '24BEE007',
+          year: '24',
+        );
+
+        expect(await bmaFuture, 5);
+        expect(await beeFuture, 20);
+        expect(scraped, [
+          '24BMA046',
+          '24BMA047',
+          '24BMA048',
+          '24BMA049',
+          '24BMA050',
+          '24BMA051',
+          '24BMA052',
+          ...List.generate(20, (i) => '24BEE${(8 + i).toString().padLeft(3, '0')}'),
+        ]);
+      },
+    );
+
+    test(
+      'RATE_LIMITED aborts remaining queued batches cleanly',
+      () async {
+        NithBatchPrefetcher.stepDelay = Duration.zero;
+        var checks = 0;
+
+        ResultApiService.testCheckCacheOverride = (_) async {
+          checks++;
+          return const ResultApiResponse(cached: false, source: 'RATE_LIMITED');
+        };
+
+        final f1 = NithBatchPrefetcher.prefetchNext(
+          rollNo: '24BCE080',
+          year: '24',
+        );
+        final f2 = NithBatchPrefetcher.prefetchNext(
+          rollNo: '24BMA002',
+          year: '24',
+        );
+
+        expect(await f1, 0);
+        expect(await f2, 0);
+        expect(checks, 1);
+      },
+    );
+
     testWidgets(
-      'ResultScreen prefetches bucket neighbors and unlocks rankings when newly cached',
+      'ResultScreen prefetches next 20 uncached rolls at 2-second interval even when result is already in DB',
+      (tester) async {
+        final cachedRolls = <String>{'24BMA001'};
+        final scraped = <String>[];
+        const cachedBma001 = CachedStudentResult(
+          rollNo: '24BMA001',
+          name: 'BMA STUDENT',
+          branch: 'Mathematics & Computing',
+          programme: 'B.Tech',
+          batch: '24',
+          latestSemester: 1,
+          cgpa: 9.0,
+          sgpa: 9.0,
+          rankings: ResultRanking(branchRank: 1, yearRank: 1),
+          semesterResults: [
+            SemesterResult(
+              semester: 1,
+              sgpa: 9.0,
+              cgpa: 9.0,
+              subjects: [
+                SubjectGrade(
+                  subjectCode: 'MA-111',
+                  subjectName: 'LINEAR ALGEBRA',
+                  credits: 3,
+                  grade: 'A',
+                  gradePoints: 30,
+                ),
+              ],
+            ),
+          ],
+        );
+
+        ResultApiService.testCheckCacheOverride = (rollNo) async {
+          if (cachedRolls.contains(rollNo)) {
+            return const ResultApiResponse(
+              cached: true,
+              source: 'CACHE',
+              data: cachedBma001,
+            );
+          }
+          return const ResultApiResponse(cached: false, source: 'NITH');
+        };
+        NithResultScraper.testFetchOverride = (rollNo, _) async {
+          if (rollNo != '24BMA001') scraped.add(rollNo);
+          return NithResultScraper.parseResultPage(
+            rollNo,
+            _sampleResultOneSemHtml.replaceAll('24BCS001', rollNo),
+          );
+        };
+        ResultApiService.testSubmitToCacheOverride = (payload) async {
+          cachedRolls.add(payload['rollNo'] as String);
+          return true;
+        };
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: ResultScreen(
+              resultData: cachedBma001,
+              year: '24',
+              officialUrl: 'http://results.nith.ac.in/',
+              checkUpdatesOnOpen: true,
+            ),
+          ),
+        );
+
+        // Background sync for 24BMA001 finishes, then waits 2s before 24BMA002.
+        await tester.pump();
+        expect(scraped, isEmpty);
+
+        await tester.pump(const Duration(seconds: 1));
+        expect(scraped, isEmpty);
+
+        await tester.pump(const Duration(seconds: 1));
+        expect(scraped, ['24BMA002']);
+
+        // Advance through the remaining 19 two-second intervals.
+        for (var i = 0; i < 19; i++) {
+          await tester.pump(const Duration(seconds: 2));
+        }
+
+        final expectedNext20 = List.generate(
+          20,
+          (i) => '24BMA${(i + 2).toString().padLeft(3, '0')}',
+        );
+        expect(scraped, expectedNext20);
+        expect(cachedRolls, containsAll(expectedNext20));
+
+        // Additional time does not fetch a 21st roll.
+        await tester.pump(const Duration(seconds: 4));
+        expect(scraped, hasLength(20));
+      },
+    );
+
+    testWidgets(
+      'ResultScreen prefetches next rolls and unlocks rankings when newly cached',
       (tester) async {
         NithBatchPrefetcher.stepDelay = Duration.zero;
         final cachedRolls = <String>{'24BCS001'};
@@ -775,7 +1132,7 @@ void main() {
           if (!cachedRolls.contains(rollNo)) {
             return const ResultApiResponse(cached: false, source: 'NITH');
           }
-          if (rollNo == '24BCS001' && cachedRolls.length >= 5) {
+          if (rollNo == '24BCS001' && cachedRolls.length >= 21) {
             return ResultApiResponse(
               cached: true,
               source: 'CACHE',
@@ -813,20 +1170,35 @@ void main() {
 
         await tester.pumpAndSettle();
 
-        expect(cachedRolls, containsAll(['24BCS002', '24BCS003', '24BCS004', '24BCS005']));
+        expect(
+          cachedRolls,
+          containsAll(
+            List.generate(
+              20,
+              (i) => '24BCS${(i + 2).toString().padLeft(3, '0')}',
+            ),
+          ),
+        );
         expect(find.text('#3'), findsOneWidget);
         expect(find.text('#12'), findsOneWidget);
       },
     );
 
     testWidgets(
-      'ResultScreen cancels pending bucket delay cleanly on dispose',
+      'prefetch keeps running after leaving ResultScreen and stops when CollegeInfoScreen disposes',
       (tester) async {
-        NithBatchPrefetcher.stepDelay = const Duration(seconds: 5);
+        final scraped = <String>[];
+        NithBatchPrefetcher.stepDelay = const Duration(seconds: 2);
         ResultApiService.testCheckCacheOverride = (_) async =>
             const ResultApiResponse(cached: false, source: 'NITH');
-        NithResultScraper.testFetchOverride = (_, _) async =>
-            const NithScrapeOutcome.notFound();
+        NithResultScraper.testFetchOverride = (rollNo, _) async {
+          scraped.add(rollNo);
+          return NithResultScraper.parseResultPage(
+            rollNo,
+            _sampleResultOneSemHtml.replaceAll('24BCS001', rollNo),
+          );
+        };
+        ResultApiService.testSubmitToCacheOverride = (_) async => true;
 
         await tester.pumpWidget(
           MaterialApp(
@@ -840,9 +1212,106 @@ void main() {
         );
 
         await tester.pump();
-        // Pop/replace the widget while the 5s delay timer is pending.
+        // Leave ResultScreen while the 2s delay timer is pending.
         await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 2));
+        expect(scraped, ['24BCS002']);
+
+        // Canceling active prefetch (as CollegeInfoScreen.dispose does) stops cleanly.
+        NithBatchPrefetcher.cancelActive();
+        await tester.pump(const Duration(seconds: 4));
+        expect(scraped, ['24BCS002']);
+      },
+    );
+
+    testWidgets(
+      'cached ResultScreen stays queued even if user leaves before background sync completes',
+      (tester) async {
+        NithBatchPrefetcher.stepDelay = Duration.zero;
+        final syncGate = Completer<NithScrapeOutcome>();
+        final scraped = <String>[];
+        const cachedBma001 = CachedStudentResult(
+          rollNo: '24BMA001',
+          name: 'BMA STUDENT',
+          branch: 'Mathematics & Computing',
+          programme: 'B.Tech',
+          batch: '24',
+          latestSemester: 1,
+          cgpa: 9.0,
+          sgpa: 9.0,
+          rankings: ResultRanking(branchRank: 1, yearRank: 1),
+          semesterResults: [
+            SemesterResult(
+              semester: 1,
+              sgpa: 9.0,
+              cgpa: 9.0,
+              subjects: [
+                SubjectGrade(
+                  subjectCode: 'MA-111',
+                  subjectName: 'LINEAR ALGEBRA',
+                  credits: 3,
+                  grade: 'A',
+                  gradePoints: 30,
+                ),
+              ],
+            ),
+          ],
+        );
+
+        ResultApiService.testCheckCacheOverride = (rollNo) async =>
+            rollNo == '24BMA001'
+                ? const ResultApiResponse(
+                    cached: true,
+                    source: 'CACHE',
+                    data: cachedBma001,
+                  )
+                : const ResultApiResponse(cached: false, source: 'NITH');
+        NithResultScraper.testFetchOverride = (rollNo, _) {
+          if (rollNo == '24BMA001') return syncGate.future;
+          scraped.add(rollNo);
+          return Future.value(
+            NithResultScraper.parseResultPage(
+              rollNo,
+              _sampleResultOneSemHtml.replaceAll('24BCS001', rollNo),
+            ),
+          );
+        };
+        ResultApiService.testSubmitToCacheOverride = (_) async => true;
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: ResultScreen(
+              resultData: cachedBma001,
+              year: '24',
+              officialUrl: 'http://results.nith.ac.in/',
+              checkUpdatesOnOpen: true,
+            ),
+          ),
+        );
+
+        // User leaves ResultScreen while 24BMA001 sync is still in flight.
+        await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+        expect(scraped, isEmpty);
+
+        // A second search is opened right after.
+        final secondFuture = NithBatchPrefetcher.prefetchNext(
+          rollNo: '24BEE007',
+          year: '24',
+        );
+        expect(scraped, isEmpty);
+
+        // Once 24BMA001's sync completes, 24BMA001 runs first, then 24BEE007.
+        syncGate.complete(
+          NithResultScraper.parseResultPage(
+            '24BMA001',
+            _sampleResultOneSemHtml.replaceAll('24BCS001', '24BMA001'),
+          ),
+        );
+        expect(await secondFuture, 20);
+        expect(scraped, [
+          ...List.generate(20, (i) => '24BMA${(2 + i).toString().padLeft(3, '0')}'),
+          ...List.generate(20, (i) => '24BEE${(8 + i).toString().padLeft(3, '0')}'),
+        ]);
       },
     );
   });

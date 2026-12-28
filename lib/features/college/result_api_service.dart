@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'college_models.dart';
 
+enum CacheSubmitStatus { saved, rateLimited, unauthorized, error }
+
 class ResultApiService {
   // Production backend URL deployed on Oracle Cloud Infrastructure (OCI)
   static const String _baseUrl = String.fromEnvironment(
@@ -43,6 +45,14 @@ class ResultApiService {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
         return ResultApiResponse.fromJson(data);
       }
+      if (response.statusCode == 429) {
+        return const ResultApiResponse(cached: false, source: 'RATE_LIMITED');
+      }
+      if (kDebugMode) {
+        debugPrint(
+          'ResultApiService.checkCache HTTP ${response.statusCode} for $rollNo',
+        );
+      }
     } catch (e) {
       if (kDebugMode) {
         debugPrint('ResultApiService.checkCache error: $e');
@@ -54,11 +64,13 @@ class ResultApiService {
     return const ResultApiResponse(cached: false, source: 'ERROR');
   }
 
-  /// Submits parsed result data to the backend cache.
-  /// Returns `true` if the server accepted and stored the record.
-  static Future<bool> submitToCache(Map<String, dynamic> parsedResult) async {
+  /// Submits parsed result data to the backend cache with failure status detail.
+  static Future<CacheSubmitStatus> submitToCacheDetailed(
+    Map<String, dynamic> parsedResult,
+  ) async {
     if (testSubmitToCacheOverride != null) {
-      return testSubmitToCacheOverride!(parsedResult);
+      final ok = await testSubmitToCacheOverride!(parsedResult);
+      return ok ? CacheSubmitStatus.saved : CacheSubmitStatus.error;
     }
     try {
       final response = await http
@@ -68,13 +80,34 @@ class ResultApiService {
             body: jsonEncode(parsedResult),
           )
           .timeout(const Duration(seconds: 10));
-      return response.statusCode == 200 || response.statusCode == 201;
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        return CacheSubmitStatus.saved;
+      }
+      if (response.statusCode == 429) {
+        return CacheSubmitStatus.rateLimited;
+      }
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        return CacheSubmitStatus.unauthorized;
+      }
+      if (kDebugMode) {
+        debugPrint(
+          'ResultApiService.submitToCache HTTP ${response.statusCode}: ${response.body}',
+        );
+      }
+      return CacheSubmitStatus.error;
     } catch (e) {
       if (kDebugMode) {
         debugPrint('ResultApiService.submitToCache error: $e');
       }
-      return false;
+      return CacheSubmitStatus.error;
     }
+  }
+
+  /// Submits parsed result data to the backend cache.
+  /// Returns `true` if the server accepted and stored the record.
+  static Future<bool> submitToCache(Map<String, dynamic> parsedResult) async {
+    return (await submitToCacheDetailed(parsedResult)) ==
+        CacheSubmitStatus.saved;
   }
 
   /// Forces the backend to clear the cached result for a roll number.

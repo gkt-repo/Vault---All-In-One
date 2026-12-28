@@ -29,45 +29,39 @@ class ResultScreen extends StatefulWidget {
 
 class _ResultScreenState extends State<ResultScreen> {
   late CachedStudentResult _resultData;
-  final PrefetchCancelToken _prefetchToken = PrefetchCancelToken();
   bool _isBackgroundChecking = false;
   bool _isManualRefreshing = false;
-  bool _bucketPrefetchStarted = false;
+  bool _nextPrefetchStarted = false;
 
   @override
   void initState() {
     super.initState();
     _resultData = widget.resultData;
     if (widget.checkUpdatesOnOpen) {
-      unawaited(_syncWithOfficialPortal(isManual: false));
+      final syncFuture = _syncWithOfficialPortal(isManual: false);
+      unawaited(_startNextPrefetch(waitBeforeStart: syncFuture));
     } else {
-      unawaited(_startBucketPrefetch());
+      unawaited(_startNextPrefetch());
     }
   }
 
-  @override
-  void dispose() {
-    _prefetchToken.cancel();
-    super.dispose();
-  }
-
-  Future<void> _startBucketPrefetch() async {
-    if (_bucketPrefetchStarted || !mounted || _prefetchToken.isCancelled) {
+  Future<void> _startNextPrefetch({Future<void>? waitBeforeStart}) async {
+    if (_nextPrefetchStarted || !mounted) {
       return;
     }
-    _bucketPrefetchStarted = true;
+    _nextPrefetchStarted = true;
 
-    final savedCount = await NithBatchPrefetcher.prefetchBucket(
+    final savedCount = await NithBatchPrefetcher.prefetchNext(
       rollNo: _resultData.rollNo,
       year: widget.year,
-      cancelToken: _prefetchToken,
+      waitBeforeStart: waitBeforeStart,
     );
-    if (!mounted || _prefetchToken.isCancelled || savedCount <= 0) return;
+    if (!mounted || savedCount <= 0) return;
 
     if (_resultData.rankings.branchRank == 0 ||
         _resultData.rankings.yearRank == 0) {
       final cacheResp = await ResultApiService.checkCache(_resultData.rollNo);
-      if (!mounted || _prefetchToken.isCancelled) return;
+      if (!mounted) return;
       if (cacheResp.cached && cacheResp.data != null) {
         setState(() => _resultData = cacheResp.data!);
       }
@@ -77,7 +71,7 @@ class _ResultScreenState extends State<ResultScreen> {
   Future<void> _syncWithOfficialPortal({required bool isManual}) async {
     if (_isBackgroundChecking || _isManualRefreshing) return;
     if (isManual) {
-      _prefetchToken.cancel();
+      NithBatchPrefetcher.cancelActive();
     }
 
     setState(() {
@@ -166,9 +160,6 @@ class _ResultScreenState extends State<ResultScreen> {
           _isBackgroundChecking = false;
           _isManualRefreshing = false;
         });
-        if (!isManual) {
-          unawaited(_startBucketPrefetch());
-        }
       }
     }
   }

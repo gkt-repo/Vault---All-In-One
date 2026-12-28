@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'college_models.dart';
+import 'nith_batch_prefetcher.dart';
 import 'nith_result_scraper.dart';
 import 'result_lookup.dart';
 import 'result_api_service.dart';
@@ -54,6 +55,7 @@ class _CollegeInfoScreenState extends State<CollegeInfoScreen> {
 
   @override
   void dispose() {
+    NithBatchPrefetcher.cancelActive();
     _rollNumber.dispose();
     super.dispose();
   }
