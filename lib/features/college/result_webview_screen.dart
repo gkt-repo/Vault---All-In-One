@@ -29,6 +29,7 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
   int _progress = 0;
   bool _busy = false;
   bool _cached = false; // prevents duplicate submissions per WebView session
+  bool _submitting = false;
   bool _submittedToCache = false;
 
   @override
@@ -45,16 +46,27 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
       ..addJavaScriptChannel(
         'ResultExtractor',
         onMessageReceived: (message) async {
+          if (_submitting || _cached) return;
+          _submitting = true;
           try {
             final data = jsonDecode(message.message) as Map<String, dynamic>;
             data['rollNo'] = widget.rollNumber;
-            if (mounted) setState(() => _cached = true);
             final ok = await ResultApiService.submitToCache(data);
-            if (ok && mounted) {
-              _submittedToCache = true;
+            if (ok) {
+              if (mounted) {
+                setState(() {
+                  _cached = true;
+                  _submittedToCache = true;
+                });
+              }
+            } else {
+              if (mounted) setState(() => _cached = false);
             }
           } catch (e) {
+            if (mounted) setState(() => _cached = false);
             debugPrint('ResultExtractor decode error: $e');
+          } finally {
+            _submitting = false;
           }
         },
       )
@@ -263,8 +275,9 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
                       }
                    }
                 } else {
-                   // Parse subject row
-                   const cells = currRow.querySelectorAll('td');
+                   // Parse subject row (keep mixed th/td cells so column indices stay aligned)
+                   const cells = [...currRow.querySelectorAll('td, th')];
+                   if (cells.length > 0 && cells.every(c => c.tagName === 'TH')) continue;
                    if (cells.length > Math.max(ci, ni, gi)) {
                       const code  = cells[ci]?.textContent.trim() || '';
                       const sname = cells[ni]?.textContent.trim() || '';
@@ -296,27 +309,34 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
              });
           }
           
-          // Determine overall latest CGPA and SGPA for the top-level result
+          // Determine overall latest CGPA, SGPA, and semester for the top-level result
           const sortedSems = [...pastSemesters].sort((a, b) => a.semester - b.semester);
           const latestSemData = sortedSems.length > 0 ? sortedSems[sortedSems.length - 1] : null;
-          const cgpa = latestSemData ? latestSemData.cgpa : 0;
+          const resolvedSemester = (latestSemData && latestSemData.semester > 0)
+            ? latestSemData.semester
+            : semester;
+          let cgpa = latestSemData ? latestSemData.cgpa : 0;
           const finalSgpa = latestSemData ? latestSemData.sgpa : 0;
           const subjects = latestSemData ? latestSemData.subjects : [];
+          if (cgpa === 0 && finalSgpa > 0 && sortedSems.length === 1 && resolvedSemester === 1) {
+            cgpa = finalSgpa;
+          }
+          const cgpaLooksCorrupt = sortedSems.length > 1 && cgpa === 0 && finalSgpa > 0;
             
           // ── DEBUG: log everything so we can diagnose ──
           console.log("=== ResultExtractor DEBUG ===");
           console.log("URL:", window.location.href);
           console.log("Name found:", name);
-          console.log("CGPA:", cgpa, "SGPA:", finalSgpa, "Semester:", semester);
+          console.log("CGPA:", cgpa, "SGPA:", finalSgpa, "Semester:", resolvedSemester);
           console.log("Header cells found:", headerCells.length);
 
-          if (name && pastSemesters.length > 0) {
+          if (name && pastSemesters.length > 0 && subjects.length > 0 && !cgpaLooksCorrupt) {
             console.log("✅ Sending to ResultExtractor channel");
             ResultExtractor.postMessage(JSON.stringify({
-              name, cgpa, sgpa: finalSgpa, semester, subjects, pastSemesters
+              name, cgpa, sgpa: finalSgpa, semester: resolvedSemester, subjects, pastSemesters
             }));
           } else {
-            console.log("❌ Not sending: name='" + name + "' semesters=" + pastSemesters.length);
+            console.log("❌ Not sending: name='" + name + "' semesters=" + pastSemesters.length + " corrupt=" + cgpaLooksCorrupt);
           }
         } catch (e) {
           console.log("ResultExtractor error:", e.toString());

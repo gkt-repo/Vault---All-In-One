@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'nith_result_scraper.dart';
 import 'result_api_service.dart';
@@ -66,6 +68,8 @@ class _PrefetchJob {
   final PrefetchCancelToken? cancelToken;
   final Future<void>? waitBeforeStart;
   final int generation;
+  int nextOffset;
+  int uncachedSearched;
   final Completer<int> completer = Completer<int>();
 
   _PrefetchJob({
@@ -73,9 +77,18 @@ class _PrefetchJob {
     required this.year,
     required this.parsed,
     required this.generation,
+    this.nextOffset = 0,
+    this.uncachedSearched = 0,
     this.cancelToken,
     this.waitBeforeStart,
   });
+
+  Map<String, dynamic> toJson() => {
+    'rollNo': rollNo,
+    'year': year,
+    'offset': nextOffset,
+    'uncachedSearched': uncachedSearched,
+  };
 }
 
 /// Quietly populates the next [batchSize] uncached roll numbers after a
@@ -92,8 +105,11 @@ class NithBatchPrefetcher {
   static const int _maxScanAhead = 250;
   static const int _maxSessionCacheSize = 500;
   static const int _maxPendingJobs = 10;
+  static const int _freshCacheDays = 30;
   static const Duration _defaultStepDelay = Duration(seconds: 2);
+  static const String _prefsQueueKey = 'nith_prefetch_queue_v1';
 
+  static SharedPreferences? _prefs;
   static final Set<String> _cachedRolls = <String>{};
   static final Set<String> _notFoundRolls = <String>{};
   static final Queue<_PrefetchJob> _queue = Queue<_PrefetchJob>();
@@ -108,16 +124,115 @@ class NithBatchPrefetcher {
   @visibleForTesting
   static Duration stepDelay = _defaultStepDelay;
 
+  /// Attaches [prefs] so the FIFO queue persists across app restarts.
+  static void configurePersistence(SharedPreferences prefs) {
+    _prefs = prefs;
+  }
+
+  /// Loads any unfinished queued batches from [prefs] (if provided) and
+  /// resumes draining them sequentially.
+  static Future<void> resumePersistedQueue([SharedPreferences? prefs]) async {
+    if (prefs != null) {
+      _prefs = prefs;
+    }
+    final store = _prefs;
+    if (!enabled || store == null) return;
+
+    final raw = store.getString(_prefsQueueKey);
+    if (raw == null || raw.isEmpty) return;
+
+    final restored = <_PrefetchJob>[];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) {
+        await store.remove(_prefsQueueKey);
+        return;
+      }
+
+      final seen = <String>{};
+      final current = _currentJob;
+      if (current != null && current.generation == _activeGeneration) {
+        seen.add('${current.year}:${current.rollNo}');
+      }
+      for (final queued in _queue) {
+        seen.add('${queued.year}:${queued.rollNo}');
+      }
+
+      for (final entry in decoded) {
+        if (restored.length >= _maxPendingJobs + 1) break;
+        if (entry is! Map) continue;
+
+        final rawRoll = entry['rollNo'];
+        final rawYear = entry['year'];
+        if (rawRoll is! String || rawYear is! String) continue;
+
+        final year = rawYear.trim();
+        final parsed = _parseRoll(rawRoll);
+        if (parsed == null || year.isEmpty) continue;
+
+        final normalizedRoll =
+            '${parsed.prefix}${parsed.number.toString().padLeft(parsed.width, '0')}';
+        final key = '$year:$normalizedRoll';
+        if (!seen.add(key)) continue;
+
+        final offset = (entry['offset'] is int ? entry['offset'] as int : 0)
+            .clamp(0, _maxScanAhead);
+        final searched =
+            (entry['uncachedSearched'] is int
+                    ? entry['uncachedSearched'] as int
+                    : 0)
+                .clamp(0, batchSize);
+        if (offset >= _maxScanAhead || searched >= batchSize) continue;
+
+        restored.add(
+          _PrefetchJob(
+            rollNo: normalizedRoll,
+            year: year,
+            parsed: parsed,
+            generation: _activeGeneration,
+            nextOffset: offset,
+            uncachedSearched: searched,
+          ),
+        );
+      }
+    } catch (_) {
+      await store.remove(_prefsQueueKey);
+      return;
+    }
+
+    if (restored.isEmpty) {
+      _persistQueue();
+      return;
+    }
+
+    for (final job in restored.reversed) {
+      _queue.addFirst(job);
+    }
+    _persistQueue();
+
+    if (kDebugMode) {
+      debugPrint(
+        'NithBatchPrefetcher: restored ${restored.length} persisted job(s)',
+      );
+    }
+
+    if (!_workerRunning) {
+      unawaited(_drainQueue());
+    }
+  }
+
   /// Cancels the active prefetch and clears all pending queued batches.
   static void cancelActive() {
     _activeGeneration++;
     _currentToken?.cancel();
     _currentToken = null;
     _clearQueueWithZero();
+    _clearPersistedQueue();
   }
 
   @visibleForTesting
   static void resetForTesting() {
+    _prefs = null;
     cancelActive();
     _cachedRolls.clear();
     _notFoundRolls.clear();
@@ -125,6 +240,40 @@ class NithBatchPrefetcher {
     _workerRunning = false;
     enabled = true;
     stepDelay = _defaultStepDelay;
+  }
+
+  static void _persistQueue({bool includeCurrent = true}) {
+    final store = _prefs;
+    if (store == null) return;
+
+    final snapshot = <Map<String, dynamic>>[];
+    final current = _currentJob;
+    if (includeCurrent &&
+        current != null &&
+        current.generation == _activeGeneration &&
+        current.nextOffset < _maxScanAhead &&
+        current.uncachedSearched < batchSize) {
+      snapshot.add(current.toJson());
+    }
+    for (final job in _queue) {
+      if (job.generation == _activeGeneration &&
+          job.nextOffset < _maxScanAhead &&
+          job.uncachedSearched < batchSize) {
+        snapshot.add(job.toJson());
+      }
+    }
+
+    if (snapshot.isEmpty) {
+      unawaited(store.remove(_prefsQueueKey));
+    } else {
+      unawaited(store.setString(_prefsQueueKey, jsonEncode(snapshot)));
+    }
+  }
+
+  static void _clearPersistedQueue() {
+    final store = _prefs;
+    if (store == null) return;
+    unawaited(store.remove(_prefsQueueKey));
   }
 
   static void _clearQueueWithZero() {
@@ -229,6 +378,7 @@ class NithBatchPrefetcher {
       waitBeforeStart: waitBeforeStart,
     );
     _queue.addLast(job);
+    _persistQueue();
 
     if (kDebugMode) {
       debugPrint(
@@ -265,18 +415,30 @@ class NithBatchPrefetcher {
 
         final outcome = await _runJob(job, token);
 
+        if (outcome.abortQueue && job.generation == _activeGeneration) {
+          // Keep current + remaining jobs persisted so they resume next launch.
+          _persistQueue(includeCurrent: true);
+          if (identical(_currentToken, token)) {
+            _currentToken = null;
+          }
+          _currentJob = null;
+          if (!job.completer.isCompleted) {
+            job.completer.complete(outcome.saved);
+          }
+          _clearQueueWithZero();
+          break;
+        }
+
         if (identical(_currentToken, token)) {
           _currentToken = null;
         }
         _currentJob = null;
+        if (job.generation == _activeGeneration) {
+          _persistQueue(includeCurrent: false);
+        }
 
         if (!job.completer.isCompleted) {
           job.completer.complete(outcome.saved);
-        }
-
-        if (outcome.abortQueue && job.generation == _activeGeneration) {
-          _clearQueueWithZero();
-          break;
         }
       }
     } finally {
@@ -295,7 +457,7 @@ class NithBatchPrefetcher {
   ) async {
     final startNumber = job.parsed.number <= 0 ? 1 : job.parsed.number + 1;
     var savedCount = 0;
-    var uncachedSearched = 0;
+    var uncachedSearched = job.uncachedSearched;
     var consecutiveNotFound = 0;
     var consecutiveErrors = 0;
     var abortQueue = false;
@@ -320,11 +482,48 @@ class NithBatchPrefetcher {
     if (kDebugMode) {
       debugPrint(
         'NithBatchPrefetcher: starting next $batchSize uncached after '
-        '${job.rollNo}',
+        '${job.rollNo} (offset=${job.nextOffset}, searched=$uncachedSearched)',
       );
     }
 
-    for (var offset = 0;
+    // Fetch already-cached roll numbers for this branch in one bulk request so
+    // we skip cached rolls instantly without sending one GET per roll.
+    Set<String>? bulkCached;
+    final afterSerial =
+        (job.parsed.number <= 0 ? 0 : job.parsed.number) + job.nextOffset;
+    final bulkResp = await ResultApiService.fetchCachedRolls(
+      prefix: job.parsed.prefix,
+      after: afterSerial,
+      freshDays: _freshCacheDays,
+    );
+    if (job.generation != _activeGeneration || token.isCancelled) {
+      return (saved: 0, abortQueue: false);
+    }
+    if (bulkResp.status == CachedRollsLookupStatus.rateLimited) {
+      if (kDebugMode) {
+        debugPrint(
+          'NithBatchPrefetcher: stopped before ${job.rollNo} '
+          '(backend rate limited on bulk lookup)',
+        );
+      }
+      return (saved: 0, abortQueue: true);
+    }
+    if (bulkResp.status == CachedRollsLookupStatus.ok) {
+      bulkCached = bulkResp.cachedRolls;
+      if (kDebugMode) {
+        debugPrint(
+          'NithBatchPrefetcher: bulk cache loaded ${bulkCached.length} roll(s) '
+          'for ${job.parsed.prefix} (after=$afterSerial)',
+        );
+      }
+    }
+
+    var skippedViaBulk = false;
+    int? earliestFailedOffset;
+    final failedSubmits =
+        <({String candidate, Map<String, dynamic> payload})>[];
+
+    for (var offset = job.nextOffset;
         offset < _maxScanAhead && uncachedSearched < batchSize;
         offset++) {
       if (job.generation != _activeGeneration || token.isCancelled) break;
@@ -335,6 +534,8 @@ class NithBatchPrefetcher {
 
       if (_notFoundRolls.contains(candidate)) {
         consecutiveNotFound++;
+        job.nextOffset = offset + 1;
+        _persistQueue();
         if (consecutiveNotFound >= _maxConsecutiveNotFound) {
           if (kDebugMode) {
             debugPrint(
@@ -346,44 +547,59 @@ class NithBatchPrefetcher {
         }
         continue;
       }
-      if (_cachedRolls.contains(candidate)) {
+      if (_cachedRolls.contains(candidate) ||
+          (bulkCached != null && bulkCached.contains(candidate))) {
         consecutiveNotFound = 0;
+        consecutiveErrors = 0;
+        job.nextOffset = offset + 1;
+        skippedViaBulk = true;
         continue;
       }
 
-      final cacheResp = await ResultApiService.checkCache(candidate);
-      if (job.generation != _activeGeneration || token.isCancelled) break;
+      if (bulkCached == null) {
+        final cacheResp = await ResultApiService.checkCache(candidate);
+        if (job.generation != _activeGeneration || token.isCancelled) break;
 
-      if (cacheResp.source == 'RATE_LIMITED') {
-        if (kDebugMode) {
-          debugPrint(
-            'NithBatchPrefetcher: stopped at $candidate (backend rate limited)',
-          );
-        }
-        abortQueue = true;
-        break;
-      }
-      if (cacheResp.source == 'ERROR') {
-        consecutiveErrors++;
-        if (kDebugMode) {
-          debugPrint(
-            'NithBatchPrefetcher: checkCache error for $candidate '
-            '($consecutiveErrors/$_maxConsecutiveErrors)',
-          );
-        }
-        if (consecutiveErrors >= _maxConsecutiveErrors) {
+        if (cacheResp.source == 'RATE_LIMITED') {
+          if (kDebugMode) {
+            debugPrint(
+              'NithBatchPrefetcher: stopped at $candidate (backend rate limited)',
+            );
+          }
           abortQueue = true;
           break;
         }
-        if (stepDelay > Duration.zero && !await token.wait(stepDelay)) break;
-        continue;
+        if (cacheResp.source == 'ERROR') {
+          consecutiveErrors++;
+          if (kDebugMode) {
+            debugPrint(
+              'NithBatchPrefetcher: checkCache error for $candidate '
+              '($consecutiveErrors/$_maxConsecutiveErrors)',
+            );
+          }
+          if (consecutiveErrors >= _maxConsecutiveErrors) {
+            abortQueue = true;
+            break;
+          }
+          job.nextOffset = offset + 1;
+          _persistQueue();
+          if (stepDelay > Duration.zero && !await token.wait(stepDelay)) break;
+          continue;
+        }
+
+        if (cacheResp.cached) {
+          _recordCached(candidate);
+          consecutiveNotFound = 0;
+          consecutiveErrors = 0;
+          job.nextOffset = offset + 1;
+          _persistQueue();
+          continue;
+        }
       }
 
-      if (cacheResp.cached) {
-        _recordCached(candidate);
-        consecutiveNotFound = 0;
-        consecutiveErrors = 0;
-        continue;
+      if (skippedViaBulk) {
+        _persistQueue();
+        skippedViaBulk = false;
       }
 
       if (stepDelay > Duration.zero && !await token.wait(stepDelay)) break;
@@ -396,10 +612,24 @@ class NithBatchPrefetcher {
 
       if (outcome.status == NithScrapeStatus.found && outcome.result != null) {
         consecutiveNotFound = 0;
-        final submitStatus = await ResultApiService.submitToCacheDetailed(
-          outcome.result!.toCachePayload(),
+        final payload = outcome.result!.toCachePayload();
+        var submitStatus = await ResultApiService.submitToCacheDetailed(
+          payload,
         );
         if (job.generation != _activeGeneration || token.isCancelled) break;
+
+        if (submitStatus == CacheSubmitStatus.error) {
+          if (kDebugMode) {
+            debugPrint(
+              'NithBatchPrefetcher: transient submit error for $candidate, retrying submit once',
+            );
+          }
+          if (stepDelay > Duration.zero && !await token.wait(stepDelay)) {
+            break;
+          }
+          submitStatus = await ResultApiService.submitToCacheDetailed(payload);
+          if (job.generation != _activeGeneration || token.isCancelled) break;
+        }
 
         if (submitStatus == CacheSubmitStatus.rateLimited ||
             submitStatus == CacheSubmitStatus.unauthorized) {
@@ -411,8 +641,23 @@ class NithBatchPrefetcher {
           abortQueue = true;
           break;
         }
+        if (submitStatus == CacheSubmitStatus.rejected) {
+          consecutiveErrors = 0;
+          job.nextOffset = offset + 1;
+          job.uncachedSearched = uncachedSearched;
+          _persistQueue();
+          if (kDebugMode) {
+            debugPrint(
+              'NithBatchPrefetcher: payload rejected for $candidate, skipping',
+            );
+          }
+          continue;
+        }
         if (submitStatus == CacheSubmitStatus.error) {
           consecutiveErrors++;
+          earliestFailedOffset ??= offset;
+          job.nextOffset = earliestFailedOffset;
+          failedSubmits.add((candidate: candidate, payload: payload));
           if (kDebugMode) {
             debugPrint(
               'NithBatchPrefetcher: submit failed for $candidate '
@@ -423,11 +668,18 @@ class NithBatchPrefetcher {
             abortQueue = true;
             break;
           }
+          // Pin job.nextOffset at the earliest unsaved roll so it is never leapfrogged.
+          _persistQueue();
           continue;
         }
         consecutiveErrors = 0;
         _recordCached(candidate);
         savedCount++;
+        if (earliestFailedOffset == null) {
+          job.nextOffset = offset + 1;
+        }
+        job.uncachedSearched = uncachedSearched;
+        _persistQueue();
         if (kDebugMode) {
           debugPrint(
             'NithBatchPrefetcher: saved $candidate ($savedCount/$batchSize)',
@@ -437,6 +689,9 @@ class NithBatchPrefetcher {
         consecutiveErrors = 0;
         _recordNotFound(candidate);
         consecutiveNotFound++;
+        job.nextOffset = offset + 1;
+        job.uncachedSearched = uncachedSearched;
+        _persistQueue();
         if (consecutiveNotFound >= _maxConsecutiveNotFound) {
           if (kDebugMode) {
             debugPrint(
@@ -457,6 +712,30 @@ class NithBatchPrefetcher {
         if (consecutiveErrors >= _maxConsecutiveErrors) {
           abortQueue = true;
           break;
+        }
+        job.nextOffset = offset + 1;
+        job.uncachedSearched = uncachedSearched;
+        _persistQueue();
+      }
+    }
+
+    if (!abortQueue &&
+        failedSubmits.isNotEmpty &&
+        job.generation == _activeGeneration &&
+        !token.isCancelled) {
+      for (final item in failedSubmits) {
+        if (job.generation != _activeGeneration || token.isCancelled) break;
+        final retryStatus = await ResultApiService.submitToCacheDetailed(
+          item.payload,
+        );
+        if (retryStatus == CacheSubmitStatus.saved) {
+          _recordCached(item.candidate);
+          savedCount++;
+          if (kDebugMode) {
+            debugPrint(
+              'NithBatchPrefetcher: recovered ${item.candidate} on end-of-batch retry',
+            );
+          }
         }
       }
     }

@@ -125,7 +125,10 @@ class _StudyScreenState extends State<StudyScreen> {
               onPressed: () => Navigator.pop(ctx, false),
               child: const Text('Cancel')),
           FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: Colors.red),
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(ctx).colorScheme.error,
+                foregroundColor: Theme.of(ctx).colorScheme.onError,
+              ),
               onPressed: () => Navigator.pop(ctx, true),
               child: const Text('Delete')),
         ],
@@ -196,8 +199,15 @@ class _StudyScreenState extends State<StudyScreen> {
     return ListView(
       children: _subjects
           .map((s) => ListTile(
-                leading: CircleAvatar(
-                    backgroundColor: Color(s.color ?? _subjectColors.first)),
+                leading: Container(
+                  width: 4,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: Color(s.color ?? _subjectColors.first),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                minLeadingWidth: 12,
                 title: Text(s.name),
                 trailing: IconButton(
                   icon: const Icon(Icons.delete_outline),
@@ -232,10 +242,15 @@ class _StudyScreenState extends State<StudyScreen> {
             ...daySlots.map((slot) {
               final subject = _subjectById(slot.subjectId);
               return ListTile(
-                leading: CircleAvatar(
-                    backgroundColor:
-                        Color(subject?.color ?? _subjectColors.first),
-                    radius: 8),
+                leading: Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: Color(subject?.color ?? _subjectColors.first),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                minLeadingWidth: 14,
                 title: Text(subject?.name ?? 'Unknown'),
                 subtitle: Text(
                     '${_fmtTime(slot.startMinutes)} – ${_fmtTime(slot.endMinutes)}'),

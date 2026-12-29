@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/db/app_database.dart';
+import '../../core/theme/app_theme.dart';
 import 'attendance_models.dart';
 
 /// Overall attendance percentage shown on the home tile. A singleton (not a
@@ -72,20 +73,22 @@ class _AttendanceTileBadgeState extends State<AttendanceTileBadge> {
       builder: (context, _) {
         final percent = AttendanceTileStats.instance.percent;
         if (percent == null) return const SizedBox.shrink();
-        final color = AttendanceStats.percentColor(percent);
+        final isDark = Theme.of(context).brightness == Brightness.dark;
+        final color = AttendanceStats.percentColor(percent, isDark: isDark);
         return Container(
           margin: const EdgeInsets.only(left: 6),
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.15),
-            borderRadius: BorderRadius.circular(20),
+            color: color.withValues(alpha: isDark ? 0.16 : 0.10),
+            borderRadius: BorderRadius.circular(6),
           ),
           child: Text(
             '${percent.round()}%',
             style: TextStyle(
               fontSize: 11,
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w600,
               color: color,
+              fontFeatures: AppTheme.tabular,
             ),
           ),
         );

@@ -1,9 +1,12 @@
 import {
   isValidNithRollNumber,
+  normalizeBranchName,
   parseRollNumber,
 } from '../utils/rollNumber';
 import {
+  cachedRollsQuerySchema,
   cacheResultSchema,
+  rankingsQuerySchema,
   rollNoParamSchema,
 } from '../modules/results/result.dto';
 
@@ -33,11 +36,56 @@ describe('rollNumber parser and validator', () => {
       programme: 'Dual Degree',
       branch: 'Computer Science & Engineering',
     });
+    expect(parseRollNumber('24bec001')).toEqual({
+      batch: '24',
+      programme: 'B.Tech',
+      branch: 'Electronics & Communication Engineering',
+    });
+    expect(parseRollNumber('24mba001')).toEqual({
+      batch: '24',
+      programme: 'MBA',
+      branch: 'Management',
+    });
+    expect(parseRollNumber('24mb002')).toEqual({
+      batch: '24',
+      programme: 'MBA',
+      branch: 'Management',
+    });
+    expect(parseRollNumber('24mcy003')).toEqual({
+      batch: '24',
+      programme: 'M.Sc',
+      branch: 'Chemistry',
+    });
+    expect(parseRollNumber('24mma004')).toEqual({
+      batch: '24',
+      programme: 'M.Sc',
+      branch: 'Mathematics',
+    });
+    expect(parseRollNumber('24mph005')).toEqual({
+      batch: '24',
+      programme: 'M.Sc',
+      branch: 'Physics',
+    });
+    expect(parseRollNumber('24mp006')).toEqual({
+      batch: '24',
+      programme: 'M.Sc',
+      branch: 'Physics',
+    });
     expect(parseRollNumber('25xyz999')).toEqual({
       batch: '25',
       programme: 'Unknown',
       branch: 'Unknown',
     });
+  });
+
+  it('normalizes known duplicate branch name aliases to canonical names', () => {
+    expect(normalizeBranchName('Mathematics & Computing')).toBe(
+      'Mathematics & Scientific Computing',
+    );
+    expect(normalizeBranchName('  material   science  ')).toBe(
+      'Material Science & Engineering',
+    );
+    expect(normalizeBranchName('Civil Engineering')).toBe('Civil Engineering');
   });
 });
 
@@ -81,6 +129,64 @@ describe('result DTO schemas', () => {
 
     expect(() =>
       rollNoParamSchema.parse({ rollNo: '24BCS/001' }),
+    ).toThrow();
+  });
+
+  it('validates optional freshDays query param on cached-rolls', () => {
+    expect(
+      cachedRollsQuerySchema.parse({ prefix: '24bma', after: '1', freshDays: '30' }),
+    ).toEqual({ prefix: '24BMA', after: 1, freshDays: 30 });
+    expect(() =>
+      cachedRollsQuerySchema.parse({ prefix: '24bma', freshDays: '0' }),
+    ).toThrow();
+  });
+
+  it('validates rankings query params for branch and year scopes', () => {
+    expect(
+      rankingsQuerySchema.parse({
+        scope: 'branch',
+        batch: '24',
+        branch: ' Computer Science & Engineering ',
+        programme: ' B.Tech ',
+      }),
+    ).toEqual({
+      scope: 'branch',
+      batch: '24',
+      branch: 'Computer Science & Engineering',
+      programme: 'B.Tech',
+    });
+
+    expect(
+      rankingsQuerySchema.parse({
+        scope: 'year',
+        batch: '24',
+      }),
+    ).toEqual({
+      scope: 'year',
+      batch: '24',
+    });
+
+    expect(() =>
+      rankingsQuerySchema.parse({
+        scope: 'branch',
+        batch: '24',
+        branch: 'Computer Science & Engineering',
+      }),
+    ).toThrow();
+
+    expect(() =>
+      rankingsQuerySchema.parse({
+        scope: 'branch',
+        batch: '24',
+        programme: 'B.Tech',
+      }),
+    ).toThrow();
+
+    expect(() =>
+      rankingsQuerySchema.parse({
+        scope: 'year',
+        batch: '2024',
+      }),
     ).toThrow();
   });
 });

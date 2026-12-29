@@ -134,3 +134,68 @@ export const rollNoParamSchema = z.object({
 });
 
 export type RollNoParam = z.infer<typeof rollNoParamSchema>;
+
+// ─── GET /api/results/cached-rolls — query ────────────────────────────────────
+
+export const cachedRollsQuerySchema = z.object({
+  prefix: z
+    .string()
+    .min(3, 'Prefix too short')
+    .max(12, 'Prefix too long')
+    .trim()
+    .toUpperCase()
+    .regex(/^\d{2}[A-Z0-9]*[A-Z]$/, 'Invalid roll number prefix'),
+
+  after: z.coerce
+    .number()
+    .int('after must be an integer')
+    .min(0, 'after cannot be negative')
+    .max(9999, 'after too large')
+    .optional()
+    .default(0),
+
+  freshDays: z.coerce
+    .number()
+    .int('freshDays must be an integer')
+    .min(1, 'freshDays must be at least 1')
+    .max(3650, 'freshDays too large')
+    .optional(),
+});
+
+export type CachedRollsQuery = z.infer<typeof cachedRollsQuerySchema>;
+
+// ─── GET /api/results/rankings — query ────────────────────────────────────────
+
+export const rankingsQuerySchema = z
+  .object({
+    scope: z.enum(['branch', 'year']),
+
+    batch: z
+      .string()
+      .trim()
+      .regex(/^\d{2}$/, 'Invalid batch year'),
+
+    branch: optionalCleanLabel,
+
+    programme: optionalCleanLabel,
+  })
+  .superRefine((data, ctx) => {
+    if (data.scope === 'branch') {
+      if (!data.branch) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['branch'],
+          message: 'branch is required when scope is branch',
+        });
+      }
+      if (!data.programme) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['programme'],
+          message: 'programme is required when scope is branch',
+        });
+      }
+    }
+  });
+
+export type RankingsQuery = z.infer<typeof rankingsQuerySchema>;

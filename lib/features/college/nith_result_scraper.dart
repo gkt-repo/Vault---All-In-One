@@ -108,6 +108,11 @@ const List<({String code, String programme, String branch})> _nithBranchMap = [
   (code: 'BME', programme: 'B.Tech', branch: 'Mechanical Engineering'),
   (code: 'BCS', programme: 'B.Tech', branch: 'Computer Science & Engineering'),
   (
+    code: 'BEC',
+    programme: 'B.Tech',
+    branch: 'Electronics & Communication Engineering',
+  ),
+  (
     code: 'ECE',
     programme: 'B.Tech',
     branch: 'Electronics & Communication Engineering',
@@ -118,12 +123,12 @@ const List<({String code, String programme, String branch})> _nithBranchMap = [
   (
     code: 'BMA',
     programme: 'B.Tech',
-    branch: 'Mathematics & Computing',
+    branch: 'Mathematics & Scientific Computing',
   ),
   (
     code: 'BMS',
     programme: 'B.Tech',
-    branch: 'Material Science',
+    branch: 'Material Science & Engineering',
   ),
   (code: 'BPH', programme: 'B.Tech', branch: 'Engineering Physics'),
   (
@@ -141,8 +146,14 @@ const List<({String code, String programme, String branch})> _nithBranchMap = [
   (code: 'MME', programme: 'M.Tech', branch: 'Mechanical Engineering'),
   (code: 'MCS', programme: 'M.Tech', branch: 'Computer Science & Engineering'),
   (code: 'MCA', programme: 'MCA', branch: 'Computer Applications'),
+  (code: 'MBA', programme: 'MBA', branch: 'Management'),
   (code: 'MSC', programme: 'M.Sc', branch: 'Sciences'),
+  (code: 'MCY', programme: 'M.Sc', branch: 'Chemistry'),
+  (code: 'MMA', programme: 'M.Sc', branch: 'Mathematics'),
+  (code: 'MPH', programme: 'M.Sc', branch: 'Physics'),
   (code: 'PHD', programme: 'Ph.D', branch: 'Research'),
+  (code: 'MB', programme: 'MBA', branch: 'Management'),
+  (code: 'MP', programme: 'M.Sc', branch: 'Physics'),
 ];
 
 NithRollMeta inferNithRollMeta(String rawRollNo) {
@@ -439,7 +450,8 @@ class NithResultScraper {
           continue;
         }
 
-        final tdCells = row.cells.where((c) => !c.isHeader).toList();
+        final tdCells = row.cells;
+        if (tdCells.every((c) => c.isHeader)) continue;
         if (tdCells.length <= max(ci, max(ni, gi))) continue;
 
         final code = _clampString(tdCells[ci].text, 20);
@@ -454,15 +466,15 @@ class NithResultScraper {
         }
 
         final credits = pi < tdCells.length
-            ? (double.tryParse(tdCells[pi].text) ?? 0.0).clamp(0.0, 10.0)
+            ? (double.tryParse(tdCells[pi].text) ?? 0.0).clamp(0.0, 20.0)
             : 0.0;
         final rawGrade = gi < tdCells.length ? tdCells[gi].text.trim() : '';
         final grade = _clampString(rawGrade.isEmpty ? 'N/A' : rawGrade, 5);
         final gradePoints = gpi < tdCells.length
-            ? (double.tryParse(tdCells[gpi].text) ?? 0.0).clamp(0.0, 100.0)
+            ? (double.tryParse(tdCells[gpi].text) ?? 0.0).clamp(0.0, 200.0)
             : 0.0;
 
-        if (tableSubjects.length < 20) {
+        if (tableSubjects.length < 30) {
           tableSubjects.add(
             SubjectGrade(
               subjectCode: code,

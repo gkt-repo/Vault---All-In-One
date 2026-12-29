@@ -66,6 +66,36 @@ export interface CacheCheckResponse {
   data?: StudentWithDetails;
 }
 
+/** Returned by GET /api/results/cached-rolls?prefix=...&after=... */
+export interface CachedRollsResponse {
+  prefix: string;
+  after: number;
+  cachedRolls: string[];
+}
+
+export type RankingScope = 'branch' | 'year';
+
+export interface RankingEntry {
+  rank: number;
+  rollNo: string;
+  name: string;
+  branch: string;
+  programme: string;
+  latestSemester: number;
+  cgpa: number;
+  sgpa: number;
+}
+
+/** Returned by GET /api/results/rankings?scope=...&batch=... */
+export interface RankingsListResponse {
+  scope: RankingScope;
+  batch: string;
+  branch?: string;
+  programme?: string;
+  total: number;
+  entries: RankingEntry[];
+}
+
 /** Returned by POST /api/results/cache */
 export interface CacheWriteResponse {
   success: boolean;

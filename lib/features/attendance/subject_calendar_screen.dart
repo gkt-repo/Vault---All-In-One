@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../core/utils/format.dart';
 import 'attendance_models.dart';
 import 'attendance_provider.dart';
@@ -130,6 +131,7 @@ class _SubjectCalendarScreenState extends State<SubjectCalendarScreen> {
   Widget _dayCell(
       BuildContext context, AttendanceProvider p, int day, int todayKey) {
     final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final dateKey =
         dateKeyOf(DateTime(_month.year, _month.month, day));
     final entries = p.entriesOn(widget.subjectId, dateKey);
@@ -148,7 +150,7 @@ class _SubjectCalendarScreenState extends State<SubjectCalendarScreen> {
             alignment: Alignment.center,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: single?.color ??
+              color: single?.colorFor(isDark) ??
                   (entries.length > 1
                       ? scheme.surfaceContainerHighest
                       : null),
@@ -161,8 +163,11 @@ class _SubjectCalendarScreenState extends State<SubjectCalendarScreen> {
               style: TextStyle(
                 fontSize: 13,
                 fontWeight:
-                    isToday || entries.isNotEmpty ? FontWeight.w700 : null,
-                color: single != null ? Colors.white : null,
+                    isToday || entries.isNotEmpty ? FontWeight.w600 : null,
+                fontFeatures: AppTheme.tabular,
+                color: single != null
+                    ? (isDark ? const Color(0xFF111110) : Colors.white)
+                    : null,
               ),
             ),
           ),
@@ -180,7 +185,7 @@ class _SubjectCalendarScreenState extends State<SubjectCalendarScreen> {
                               const EdgeInsets.symmetric(horizontal: 1),
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: e.status.color,
+                            color: e.status.colorFor(isDark),
                           ),
                         ),
                     ],
@@ -193,6 +198,7 @@ class _SubjectCalendarScreenState extends State<SubjectCalendarScreen> {
   }
 
   Widget _legend(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Wrap(
       spacing: 14,
       runSpacing: 4,
@@ -204,8 +210,10 @@ class _SubjectCalendarScreenState extends State<SubjectCalendarScreen> {
                   Container(
                     width: 9,
                     height: 9,
-                    decoration:
-                        BoxDecoration(shape: BoxShape.circle, color: s.color),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: s.colorFor(isDark),
+                    ),
                   ),
                   const SizedBox(width: 5),
                   Text(s.label,
@@ -219,14 +227,19 @@ class _SubjectCalendarScreenState extends State<SubjectCalendarScreen> {
   Widget _statsCard(BuildContext context, AttendanceProvider p) {
     final stats = p.statsFor(widget.subjectId);
     final percent = stats.percent;
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
 
     Widget count(AttendanceStatus s, int n) => Column(
           children: [
             Text('$n',
                 style: TextStyle(
-                    fontSize: 18, fontWeight: FontWeight.w800, color: s.color)),
-            Text(s.label, style: Theme.of(context).textTheme.labelSmall),
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: AppTheme.tabular,
+                    color: s.colorFor(isDark))),
+            Text(s.label, style: theme.textTheme.labelSmall),
           ],
         );
 
@@ -242,13 +255,13 @@ class _SubjectCalendarScreenState extends State<SubjectCalendarScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text('Attendance',
-                          style: Theme.of(context).textTheme.titleMedium),
+                          style: theme.textTheme.titleMedium),
                       const SizedBox(height: 4),
                       Text(
                         stats.held == 0
                             ? 'No classes marked yet'
                             : 'Attended ${stats.attended} of ${stats.held} classes',
-                        style: Theme.of(context).textTheme.bodySmall,
+                        style: theme.textTheme.bodySmall,
                       ),
                     ],
                   ),
@@ -256,11 +269,12 @@ class _SubjectCalendarScreenState extends State<SubjectCalendarScreen> {
                 Text(
                   percent == null ? '—' : '${percent.toStringAsFixed(1)}%',
                   style: TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w800,
+                    fontSize: 26,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: AppTheme.tabular,
                     color: percent == null
                         ? scheme.onSurfaceVariant
-                        : AttendanceStats.percentColor(percent),
+                        : AttendanceStats.percentColor(percent, isDark: isDark),
                   ),
                 ),
               ],
@@ -268,12 +282,12 @@ class _SubjectCalendarScreenState extends State<SubjectCalendarScreen> {
             if (percent != null) ...[
               const SizedBox(height: 12),
               ClipRRect(
-                borderRadius: BorderRadius.circular(4),
+                borderRadius: BorderRadius.circular(3),
                 child: LinearProgressIndicator(
                   value: percent / 100,
-                  minHeight: 6,
-                  color: AttendanceStats.percentColor(percent),
-                  backgroundColor: scheme.surfaceContainerHighest,
+                  minHeight: 5,
+                  color: AttendanceStats.percentColor(percent, isDark: isDark),
+                  backgroundColor: scheme.surfaceContainerHigh,
                 ),
               ),
             ],

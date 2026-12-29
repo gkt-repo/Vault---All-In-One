@@ -83,7 +83,7 @@ class NotificationService {
           const AndroidNotificationChannel(
             'reminders',
             'Reminders',
-            description: 'Task, rent and borrow/lend reminders',
+            description: 'Task and borrow/lend reminders',
             importance: Importance.max,
             playSound: true,
             enableVibration: true,
@@ -101,15 +101,16 @@ class NotificationService {
         );
       }
       _ready = true;
-      // Previously scheduled Vehicle Log and Bill Reminder alarms survive app
-      // updates. Their titles identify them even while the encrypted space is
-      // locked.
+      // Previously scheduled Vehicle Log, Bill Reminder, and Home Renters
+      // alarms survive app updates. Their titles identify them even while the
+      // encrypted space is locked.
       try {
         for (final reminder in await _plugin.pendingNotificationRequests()) {
           final title = reminder.title;
           if (title != null &&
               (title.startsWith('Insurance expiring: ') ||
-                  title.startsWith('Bill due: '))) {
+                  title.startsWith('Bill due: ') ||
+                  title.startsWith('Rent due: '))) {
             await _plugin.cancel(reminder.id);
           }
         }
@@ -150,7 +151,7 @@ class NotificationService {
     android: AndroidNotificationDetails(
       'reminders',
       'Reminders',
-      channelDescription: 'Task, rent and borrow/lend reminders',
+      channelDescription: 'Task and borrow/lend reminders',
       importance: Importance.max,
       priority: Priority.max,
       icon: '@drawable/ic_notification',

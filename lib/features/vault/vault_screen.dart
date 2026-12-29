@@ -203,10 +203,10 @@ class _VaultScreenState extends State<VaultScreen> {
                   Expanded(
                     child: _filtered.isEmpty
                         ? const EmptyState(
-                            icon: Icons.security_rounded,
+                            icon: Icons.lock_outlined,
                             title: 'Nothing here yet',
                             subtitle:
-                                'Add any file or folder — it stays encrypted and PIN-protected.',
+                                'Files and folders added here stay encrypted on this device.',
                           )
                         : ListView(
                             padding: const EdgeInsets.only(bottom: 96),
@@ -222,9 +222,11 @@ class _VaultScreenState extends State<VaultScreen> {
   }
 
   Widget _itemTile(VaultItem item) {
+    final scheme = Theme.of(context).colorScheme;
     return ListTile(
-      leading: CircleAvatar(
-        child: Icon(item.isFolder ? Icons.folder : _iconOf(item.mime)),
+      leading: Icon(
+        item.isFolder ? Icons.folder_outlined : _iconOf(item.mime),
+        color: item.isFolder ? scheme.primary : scheme.onSurfaceVariant,
       ),
       title: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: item.isFolder
@@ -232,7 +234,7 @@ class _VaultScreenState extends State<VaultScreen> {
           : Text([
               if (item.size != null) _formatSize(item.size),
               Fmt.date(DateTime.fromMillisecondsSinceEpoch(item.createdAt)),
-            ].join(' • ')),
+            ].join(' · ')),
       trailing: PopupMenuButton<String>(
         onSelected: (v) => _onItemAction(v, item),
         itemBuilder: (_) => [

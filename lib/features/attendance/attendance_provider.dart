@@ -111,12 +111,14 @@ class AttendanceProvider extends ChangeNotifier {
     AttendanceTileStats.instance.reload();
   }
 
-  Future<void> addEntry(
+  Future<AttEntry> addEntry(
       String subjectId, int dateKey, AttendanceStatus status) async {
-    await _entryDao
-        .upsert(AttEntry(subjectId: subjectId, dateKey: dateKey, status: status));
+    final entry =
+        AttEntry(subjectId: subjectId, dateKey: dateKey, status: status);
+    await _entryDao.upsert(entry);
     await load();
     AttendanceTileStats.instance.reload();
+    return entry;
   }
 
   Future<void> deleteEntry(AttEntry e) async {

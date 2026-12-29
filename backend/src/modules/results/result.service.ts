@@ -11,10 +11,12 @@
  */
 
 import { resultRepository } from './result.repository';
-import { CacheResultDto } from './result.dto';
+import { CacheResultDto, RankingsQuery } from './result.dto';
 import {
   CacheCheckResponse,
+  CachedRollsResponse,
   CacheWriteResponse,
+  RankingsListResponse,
   RefreshResponse,
 } from './result.types';
 import { isValidNithRollNumber } from '../../utils/rollNumber';
@@ -51,6 +53,81 @@ export const resultService = {
 
     logger.info('Cache miss', { rollNo });
     return { cached: false, source: 'NITH' };
+  },
+
+  /**
+   * Returns cached roll numbers matching [rawPrefix] with numeric serial > [after]
+   * so clients can skip already-cached rolls in a single request.
+   */
+  async getCachedRolls(
+    rawPrefix: string,
+    after: number,
+    freshDays?: number,
+  ): Promise<CachedRollsResponse> {
+    const prefix = rawPrefix.toUpperCase().trim();
+    if (!isValidNithRollNumber(`${prefix}001`)) {
+      return { prefix, after, cachedRolls: [] };
+    }
+    const cachedRolls = await resultRepository.findCachedRollsByPrefix(
+      prefix,
+      after,
+      freshDays,
+    );
+    return { prefix, after, cachedRolls };
+  },
+
+  /**
+   * Returns ranked students for either a branch cohort (batch + branch +
+   * programme) or an entire batch year.
+   */
+  async getRankings(query: RankingsQuery): Promise<RankingsListResponse> {
+    if (!isValidNithRollNumber(`${query.batch}XX`)) {
+      return query.scope === 'branch'
+        ? {
+            scope: 'branch',
+            batch: query.batch,
+            branch: query.branch,
+            programme: query.programme,
+            total: 0,
+            entries: [],
+          }
+        : {
+            scope: 'year',
+            batch: query.batch,
+            total: 0,
+            entries: [],
+          };
+    }
+
+    if (query.scope === 'branch') {
+      const branch = query.branch ?? '';
+      const programme = query.programme ?? '';
+      const { total, entries } = await resultRepository.findRankings({
+        scope: 'branch',
+        batch: query.batch,
+        branch,
+        programme,
+      });
+      return {
+        scope: 'branch',
+        batch: query.batch,
+        branch,
+        programme,
+        total,
+        entries,
+      };
+    }
+
+    const { total, entries } = await resultRepository.findRankings({
+      scope: 'year',
+      batch: query.batch,
+    });
+    return {
+      scope: 'year',
+      batch: query.batch,
+      total,
+      entries,
+    };
   },
 
   /**

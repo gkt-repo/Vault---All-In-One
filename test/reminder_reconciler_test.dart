@@ -44,7 +44,7 @@ void main() {
   tearDown(() => db.close());
 
   test(
-    'rebuild restores active borrow/lend/renter alarms and cancels retired bill & vehicle reminders',
+    'rebuild restores active borrow/lend alarms and cancels retired bill, renter & vehicle reminders',
     () async {
       final future = DateTime.now().add(const Duration(days: 30));
       final past = DateTime.now().subtract(const Duration(days: 3));
@@ -74,11 +74,10 @@ void main() {
       await ReminderReconciler.rebuild(db);
 
       final alarms = calls.where((c) => c.method == 'zonedSchedule').toList();
-      expect(alarms, hasLength(3));
+      expect(alarms, hasLength(2));
       expect(
         alarms.map((c) => c.arguments['title']),
         containsAll([
-          'Rent due: rent',
           'Repayment due: borrow',
           'Amount due: lend',
         ]),
@@ -88,6 +87,10 @@ void main() {
         isNot(contains('Bill due: bill')),
       );
       expect(
+        alarms.map((c) => c.arguments['title']),
+        isNot(contains('Rent due: rent')),
+      );
+      expect(
         calls.where((c) => c.method == 'cancel').map((c) => c.arguments['id']),
         contains('vehicle-ins-car'.hashCode & 0x7fffffff),
       );
@@ -95,7 +98,11 @@ void main() {
       expect(
         rows
             .where(
-              (r) => r['id'] == 'bill' || r['id'] == 'paid' || r['id'] == 'past',
+              (r) =>
+                  r['id'] == 'bill' ||
+                  r['id'] == 'rent' ||
+                  r['id'] == 'paid' ||
+                  r['id'] == 'past',
             )
             .every((r) => r['notifId'] == null),
         isTrue,
@@ -103,7 +110,11 @@ void main() {
       expect(
         rows
             .where(
-              (r) => r['id'] != 'bill' && r['id'] != 'paid' && r['id'] != 'past',
+              (r) =>
+                  r['id'] != 'bill' &&
+                  r['id'] != 'rent' &&
+                  r['id'] != 'paid' &&
+                  r['id'] != 'past',
             )
             .every((r) => r['notifId'] != null),
         isTrue,

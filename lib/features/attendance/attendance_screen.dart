@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/notifications/notification_service.dart';
 import '../../core/settings/settings_provider.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/vault/picker_guard.dart';
 import '../../core/widgets/empty_state.dart';
 import '../../core/widgets/keep_alive_page.dart';
@@ -113,6 +114,7 @@ class _AttendanceView extends StatelessWidget {
                           'No subjects are scheduled for ${_dayLabels[today - 1]}. '
                           'Edit a subject to add this day, or check All Subjects.',
                       showOverall: false,
+                      showQuickMark: true,
                     ),
                   ),
                   // ─── ALL SUBJECTS tab ──────────────────────────────────────
@@ -125,6 +127,7 @@ class _AttendanceView extends StatelessWidget {
                       emptySubtitle:
                           'Add your subjects, then tap one to mark attendance on its calendar.',
                       showOverall: true,
+                      showQuickMark: false,
                     ),
                   ),
                 ],
@@ -153,8 +156,8 @@ class _AttendanceView extends StatelessWidget {
           SnackBar(
             content: Text(
               granted
-                  ? '🔔 5 PM attendance reminder enabled'
-                  : '⚠️ Enable notification permissions in Settings',
+                  ? 'Daily 5 PM attendance reminder enabled'
+                  : 'Enable notification permissions in system settings',
             ),
             duration: const Duration(seconds: 4),
           ),
@@ -165,7 +168,7 @@ class _AttendanceView extends StatelessWidget {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('🔕 5 PM attendance reminder disabled'),
+            content: Text('Daily 5 PM attendance reminder disabled'),
             duration: Duration(seconds: 2),
           ),
         );
@@ -184,7 +187,7 @@ class _AttendanceView extends StatelessWidget {
             ListTile(
               leading: const Icon(Icons.document_scanner_outlined),
               title: const Text('Scan privately on this device'),
-              subtitle: const Text('Offline OCR • no image upload'),
+              subtitle: const Text('Offline OCR · no image upload'),
               onTap: () => Navigator.pop(sheetContext, 'device'),
             ),
             ListTile(
@@ -394,6 +397,7 @@ class _SubjectList extends StatelessWidget {
     required this.emptyTitle,
     required this.emptySubtitle,
     required this.showOverall,
+    required this.showQuickMark,
   });
 
   final List<AttSubject> subjects;
@@ -402,6 +406,7 @@ class _SubjectList extends StatelessWidget {
   final String emptyTitle;
   final String emptySubtitle;
   final bool showOverall;
+  final bool showQuickMark;
 
   @override
   Widget build(BuildContext context) {
@@ -412,55 +417,88 @@ class _SubjectList extends StatelessWidget {
         subtitle: emptySubtitle,
       );
     }
+    final scheme = Theme.of(context).colorScheme;
     final hasOverall = showOverall && provider.overallStats.held > 0;
-    final itemCount = subjects.length + (hasOverall ? 1 : 0);
 
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-      itemCount: itemCount,
-      itemBuilder: (context, index) {
-        if (hasOverall && index == 0) {
-          return _overallCard(context, provider);
-        }
-        final subjectIndex = hasOverall ? index - 1 : index;
-        return _subjectCard(context, provider, subjects[subjectIndex]);
-      },
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 96),
+      children: [
+        if (hasOverall) ...[
+          _overallCard(context, provider),
+          const SizedBox(height: 12),
+        ],
+        Material(
+          color: scheme.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
+            side: BorderSide(color: scheme.outlineVariant),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              for (var i = 0; i < subjects.length; i++) ...[
+                if (i > 0)
+                  Divider(height: 1, color: scheme.outlineVariant),
+                _subjectRow(context, provider, subjects[i]),
+              ],
+            ],
+          ),
+        ),
+      ],
     );
   }
 
   Widget _overallCard(BuildContext context, AttendanceProvider p) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final stats = p.overallStats;
     final percent = stats.percent!;
-    final color = AttendanceStats.percentColor(percent);
+    final color = AttendanceStats.percentColor(percent, isDark: isDark);
     return Card(
-      margin: const EdgeInsets.only(bottom: 12),
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Overall attendance',
-                    style: Theme.of(context).textTheme.titleMedium,
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Overall',
+                        style: theme.textTheme.labelMedium,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${stats.attended} of ${stats.held} classes'
+                        '${stats.cancelled > 0 ? ' · ${stats.cancelled} cancelled' : ''}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Attended ${stats.attended} of ${stats.held} classes'
-                    '${stats.cancelled > 0 ? ' • ${stats.cancelled} cancelled' : ''}',
-                    style: Theme.of(context).textTheme.bodySmall,
+                ),
+                Text(
+                  '${percent.toStringAsFixed(1)}%',
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: color,
+                    fontFeatures: AppTheme.tabular,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-            Text(
-              '${percent.toStringAsFixed(1)}%',
-              style: TextStyle(
-                fontSize: 24,
-                fontWeight: FontWeight.w800,
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(
+                value: percent / 100,
+                minHeight: 5,
                 color: color,
+                backgroundColor: theme.colorScheme.surfaceContainerHigh,
               ),
             ),
           ],
@@ -469,144 +507,257 @@ class _SubjectList extends StatelessWidget {
     );
   }
 
-  Widget _subjectCard(
+  Widget _subjectRow(
     BuildContext context,
     AttendanceProvider p,
     AttSubject s,
   ) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
     final stats = p.statsFor(s.id);
     final percent = stats.percent;
-    final color = Color(s.color ?? _subjectColors.first);
+    final subjectColor = Color(s.color ?? _subjectColors.first);
+    final pctColor = percent == null
+        ? scheme.onSurfaceVariant
+        : AttendanceStats.percentColor(percent, isDark: isDark);
+    final todayKey = dateKeyOf(DateTime.now());
+    final markedToday = p.entriesOn(s.id, todayKey).isNotEmpty;
 
-    // Build a compact day badge string (e.g. "Mon Wed Fri")
     final dayBadge = s.scheduledDays.isEmpty
         ? 'Every day'
         : s.scheduledDays.map((d) => _dayLabels[d - 1]).join(' · ');
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => ChangeNotifierProvider.value(
-              value: p,
-              child: SubjectCalendarScreen(subjectId: s.id),
-            ),
+    return InkWell(
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ChangeNotifierProvider.value(
+            value: p,
+            child: SubjectCalendarScreen(subjectId: s.id),
           ),
         ),
-        onLongPress: () => _showTodayAttendanceMenu(context, p, s),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
-          child: Row(
-            children: [
-              CircleAvatar(
-                backgroundColor: color,
-                child: Text(
-                  s.name.isEmpty ? '?' : s.name.characters.first.toUpperCase(),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
+      ),
+      onLongPress: () => _showTodayAttendanceMenu(context, p, s),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(width: 3, color: subjectColor),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(13, 12, 6, 12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      s.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 15,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    // Day schedule badge
-                    Text(
-                      dayBadge,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: Theme.of(context).colorScheme.primary,
-                            fontSize: 11,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            s.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyLarge?.copyWith(
+                              fontWeight: FontWeight.w500,
+                              fontSize: 15,
+                            ),
                           ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          percent == null
+                              ? '—'
+                              : '${percent.toStringAsFixed(1)}%',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: pctColor,
+                            fontFeatures: AppTheme.tabular,
+                          ),
+                        ),
+                        if (markedToday && !showQuickMark)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 5),
+                            child: Semantics(
+                              label: 'Attendance marked today',
+                              child: Tooltip(
+                                message: 'Attendance marked today',
+                                child: Icon(
+                                  Icons.check_circle_outline,
+                                  color: AppTheme.success(isDark),
+                                  size: 16,
+                                ),
+                              ),
+                            ),
+                          ),
+                        PopupMenuButton<String>(
+                          padding: EdgeInsets.zero,
+                          iconSize: 19,
+                          onSelected: (v) {
+                            if (v == 'edit') {
+                              _AttendanceViewHelper.editSubject(
+                                context,
+                                p,
+                                existing: s,
+                              );
+                            }
+                            if (v == 'delete') {
+                              _AttendanceViewHelper.confirmDelete(
+                                context,
+                                p,
+                                s,
+                              );
+                            }
+                          },
+                          itemBuilder: (_) => const [
+                            PopupMenuItem(value: 'edit', child: Text('Edit')),
+                            PopupMenuItem(
+                              value: 'delete',
+                              child: Text('Delete'),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 3),
                     Text(
                       stats.held == 0 && stats.cancelled == 0
-                          ? 'Nothing marked yet'
-                          : 'Attended ${stats.attended} of ${stats.held}'
-                                '${stats.extra > 0 ? ' • ${stats.extra} extra' : ''}'
-                                '${stats.cancelled > 0 ? ' • ${stats.cancelled} cancelled' : ''}',
-                      style: Theme.of(context).textTheme.bodySmall,
+                          ? '$dayBadge · nothing marked'
+                          : '$dayBadge · ${stats.attended}/${stats.held}'
+                                '${stats.extra > 0 ? ' · ${stats.extra} extra' : ''}'
+                                '${stats.cancelled > 0 ? ' · ${stats.cancelled} cancelled' : ''}',
+                      style: theme.textTheme.bodySmall,
                     ),
                     if (percent != null) ...[
-                      const SizedBox(height: 6),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
-                        child: LinearProgressIndicator(
-                          value: percent / 100,
-                          minHeight: 5,
-                          color: AttendanceStats.percentColor(percent),
-                          backgroundColor: Theme.of(
-                            context,
-                          ).colorScheme.surfaceContainerHighest,
+                      const SizedBox(height: 8),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 10),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(3),
+                          child: LinearProgressIndicator(
+                            value: percent / 100,
+                            minHeight: 4,
+                            color: pctColor,
+                            backgroundColor: scheme.surfaceContainerHigh,
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (showQuickMark) ...[
+                      const SizedBox(height: 10),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 10),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            _quickMarkButton(
+                              context,
+                              label: 'Present',
+                              color: AppTheme.success(isDark),
+                              onTap: () => _quickMark(
+                                context,
+                                p,
+                                s,
+                                todayKey,
+                                AttendanceStatus.present,
+                              ),
+                            ),
+                            _quickMarkButton(
+                              context,
+                              label: 'Absent',
+                              color: AppTheme.danger(isDark),
+                              onTap: () => _quickMark(
+                                context,
+                                p,
+                                s,
+                                todayKey,
+                                AttendanceStatus.absent,
+                              ),
+                            ),
+                            _quickMarkButton(
+                              context,
+                              label: 'Cancelled',
+                              color: scheme.onSurfaceVariant,
+                              onTap: () => _quickMark(
+                                context,
+                                p,
+                                s,
+                                todayKey,
+                                AttendanceStatus.cancelled,
+                              ),
+                            ),
+                            if (markedToday)
+                              Icon(
+                                Icons.check,
+                                size: 15,
+                                color: AppTheme.success(isDark),
+                              ),
+                          ],
                         ),
                       ),
                     ],
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
-              Text(
-                percent == null ? '—' : '${percent.toStringAsFixed(1)}%',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
-                  color: percent == null
-                      ? Theme.of(context).colorScheme.onSurfaceVariant
-                      : AttendanceStats.percentColor(percent),
-                ),
-              ),
-              if (p.entriesOn(s.id, dateKeyOf(DateTime.now())).isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(left: 6),
-                  child: Semantics(
-                    label: 'Attendance marked today',
-                    child: Tooltip(
-                      message: 'Attendance marked today',
-                      child: Icon(
-                        Icons.check_circle_rounded,
-                        color: Color(0xFF2E7D32),
-                        size: 20,
-                      ),
-                    ),
-                  ),
-                ),
-              PopupMenuButton<String>(
-                onSelected: (v) {
-                  if (v == 'edit') {
-                    // Need access to the _AttendanceView's _editSubject —
-                    // call it through a shared static helper captured via closure.
-                    _AttendanceViewHelper.editSubject(context, p,
-                        existing: s);
-                  }
-                  if (v == 'delete') {
-                    _AttendanceViewHelper.confirmDelete(context, p, s);
-                  }
-                },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'edit', child: Text('Edit')),
-                  PopupMenuItem(value: 'delete', child: Text('Delete')),
-                ],
-              ),
-            ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _quickMarkButton(
+    BuildContext context, {
+    required String label,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(6),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+            color: color.withValues(alpha: 0.35),
+          ),
+          color: color.withValues(alpha: 0.06),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: color,
           ),
         ),
       ),
     );
+  }
+
+  Future<void> _quickMark(
+    BuildContext context,
+    AttendanceProvider p,
+    AttSubject s,
+    int dateKey,
+    AttendanceStatus status,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final entry = await p.addEntry(s.id, dateKey, status);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            'Marked ${s.name} as ${status.label.toLowerCase()}',
+          ),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () => p.deleteEntry(entry),
+          ),
+        ),
+      );
   }
 
   /// Opens a quick, today-only attendance menu from a subject card long press.
@@ -641,7 +792,12 @@ class _SubjectList extends StatelessWidget {
               const SizedBox(height: 12),
               ...AttendanceStatus.values.map(
                 (status) => ListTile(
-                  leading: Icon(status.icon, color: status.color),
+                  leading: Icon(
+                    status.icon,
+                    color: status.colorFor(
+                      Theme.of(sheetContext).brightness == Brightness.dark,
+                    ),
+                  ),
                   title: Text(status.label),
                   onTap: () => Navigator.pop(sheetContext, status),
                 ),
@@ -707,7 +863,10 @@ abstract class _AttendanceViewHelper {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Delete'),
           ),

@@ -1,137 +1,263 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
 
+/// CampusVault's crisp, high-contrast design system.
+///
+/// Cool-neutral canvas, pure layered card surfaces with subtle depth, one
+/// confident royal-indigo brand accent paired with purposeful category hues,
+/// strict 3-step radii (8 / 12 / 20), and unified DM Sans typography.
 class AppTheme {
-  static const Color seed = Color(0xFF2563EB); // Solid cobalt blue
+  // Brand accent
+  static const Color seed = Color(0xFF3348B8);
+  static const Color primaryLight = Color(0xFF3348B8);
+  static const Color primaryDark = Color(0xFF7B92FF);
+  static const Color accentTealLight = Color(0xFF0B7A66);
+  static const Color accentTealDark = Color(0xFF42C9AF);
+
+  // Strict radius tokens
+  static const double radiusSmall = 8;
+  static const double radiusMedium = 12;
+  static const double radiusLarge = 20;
+
+  // Tabular numerals for percentages, money, dates, and counters.
+  static const List<FontFeature> tabular = [FontFeature.tabularFigures()];
+
+  // Clear, well-calibrated semantic tokens.
+  static Color success(bool isDark) =>
+      isDark ? const Color(0xFF42C9AF) : const Color(0xFF0B7A66);
+  static Color warning(bool isDark) =>
+      isDark ? const Color(0xFFF3B350) : const Color(0xFFB36200);
+  static Color danger(bool isDark) =>
+      isDark ? const Color(0xFFEE7B8E) : const Color(0xFFB42D43);
+  static Color info(bool isDark) =>
+      isDark ? const Color(0xFF7BA4F7) : const Color(0xFF2855B8);
+
+  // Harmonious palette for charts and breakdowns.
+  static List<Color> chartPalette(bool isDark) => isDark
+      ? const [
+          Color(0xFF7B92FF),
+          Color(0xFF42C9AF),
+          Color(0xFFF3975C),
+          Color(0xFFEE7B8E),
+          Color(0xFFF3B350),
+          Color(0xFFA79CFF),
+        ]
+      : const [
+          Color(0xFF3348B8),
+          Color(0xFF0B7A66),
+          Color(0xFFBF5416),
+          Color(0xFFB42D43),
+          Color(0xFFB36200),
+          Color(0xFF6352B8),
+        ];
+
+  /// Subtle grounded card shadow for tactile separation on light surfaces.
+  static List<BoxShadow> cardShadow(bool isDark) => isDark
+      ? const []
+      : [
+          BoxShadow(
+            color: const Color(0xFF12151C).withValues(alpha: 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
+          ),
+        ];
 
   static ThemeData light() => _base(Brightness.light);
   static ThemeData dark() => _base(Brightness.dark);
 
   static ThemeData _base(Brightness brightness) {
     final isDark = brightness == Brightness.dark;
+
+    // Crisp cool-neutral surfaces (lively clarity without muddy beige).
+    final background = isDark
+        ? const Color(0xFF0E1015)
+        : const Color(0xFFF3F5F9);
+    final surface = isDark ? const Color(0xFF171A22) : const Color(0xFFFFFFFF);
+    final surfaceLow = isDark
+        ? const Color(0xFF1F232D)
+        : const Color(0xFFE9EDF4);
+    final surfaceHigh = isDark
+        ? const Color(0xFF272C38)
+        : const Color(0xFFDDE3EE);
+    final onSurface = isDark
+        ? const Color(0xFFF1F3F7)
+        : const Color(0xFF12151C);
+    final onSurfaceVariant = isDark
+        ? const Color(0xFF98A2B3)
+        : const Color(0xFF525B6B);
+    final outline = isDark
+        ? Colors.white.withValues(alpha: 0.09)
+        : const Color(0xFF12151C).withValues(alpha: 0.09);
+    final outlineStrong = isDark
+        ? Colors.white.withValues(alpha: 0.16)
+        : const Color(0xFF12151C).withValues(alpha: 0.16);
+
+    final primary = isDark ? primaryDark : primaryLight;
+    final onPrimary = isDark ? const Color(0xFF0E1015) : Colors.white;
+    final tertiary = isDark ? accentTealDark : accentTealLight;
+    final error = danger(isDark);
+
     final scheme = ColorScheme.fromSeed(
       seedColor: seed,
       brightness: brightness,
-    );
-
-    // Deep, rich backgrounds with a faint blue tint
-    final background = isDark
-        ? const Color(0xFF090D15)
-        : const Color(0xFFF4F5FB);
-    final surface = isDark ? const Color(0xFF111827) : Colors.white;
-    final surfaceVariant = isDark
-        ? const Color(0xFF1A2236)
-        : const Color(0xFFF0F1F8);
-    final outline = isDark
-        ? Colors.white.withValues(alpha: 0.07)
-        : const Color(0xFF0A0D1A).withValues(alpha: 0.07);
-
-    final tunedScheme = scheme.copyWith(
+    ).copyWith(
+      primary: primary,
+      onPrimary: onPrimary,
+      primaryContainer: primary.withValues(alpha: isDark ? 0.20 : 0.10),
+      onPrimaryContainer: isDark ? const Color(0xFFC5D0FF) : primaryLight,
+      secondary: onSurfaceVariant,
+      onSecondary: surface,
+      secondaryContainer: surfaceLow,
+      onSecondaryContainer: onSurface,
+      tertiary: tertiary,
+      error: error,
+      onError: isDark ? const Color(0xFF290910) : Colors.white,
       surface: surface,
+      onSurface: onSurface,
+      onSurfaceVariant: onSurfaceVariant,
       surfaceContainerLowest: background,
-      surfaceContainerLow: surfaceVariant,
+      surfaceContainerLow: surfaceLow,
+      surfaceContainer: surfaceLow,
+      surfaceContainerHigh: surfaceHigh,
+      surfaceContainerHighest: surfaceHigh,
+      outline: outlineStrong,
       outlineVariant: outline,
-      primary: isDark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB),
-      onPrimary: Colors.white,
     );
 
-    final baseText = isDark
+    final rawBase = isDark
         ? Typography.whiteMountainView
         : Typography.blackMountainView;
+    final dmSansBase = GoogleFonts.dmSansTextTheme(rawBase);
 
-    TextStyle getStyle(TextStyle? base, {FontWeight? fontWeight, double? letterSpacing}) {
-      return (base ?? const TextStyle()).copyWith(fontWeight: fontWeight, letterSpacing: letterSpacing);
+    TextStyle tune(
+      TextStyle? base, {
+      FontWeight? fontWeight,
+      double? letterSpacing,
+      double? height,
+      Color? color,
+    }) {
+      return (base ?? const TextStyle()).copyWith(
+        fontWeight: fontWeight,
+        letterSpacing: letterSpacing,
+        height: height,
+        color: color,
+      );
     }
 
-    final textTheme = baseText.copyWith(
-      displayLarge: getStyle(
-        baseText.displayLarge,
+    final textTheme = dmSansBase.copyWith(
+      displayLarge: tune(
+        dmSansBase.displayLarge,
         fontWeight: FontWeight.w700,
-        letterSpacing: -1.5,
-      ),
-      displayMedium: getStyle(
-        baseText.displayMedium,
-        fontWeight: FontWeight.w700,
-        letterSpacing: -1.0,
-      ),
-      displaySmall: getStyle(
-        baseText.displaySmall,
-        fontWeight: FontWeight.w800,
         letterSpacing: -0.8,
+        color: onSurface,
       ),
-      headlineLarge: getStyle(
-        baseText.headlineLarge,
+      displayMedium: tune(
+        dmSansBase.displayMedium,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.6,
+        color: onSurface,
+      ),
+      displaySmall: tune(
+        dmSansBase.displaySmall,
         fontWeight: FontWeight.w700,
         letterSpacing: -0.5,
+        color: onSurface,
       ),
-      headlineMedium: getStyle(
-        baseText.headlineMedium,
+      headlineLarge: tune(
+        dmSansBase.headlineLarge,
         fontWeight: FontWeight.w700,
+        letterSpacing: -0.5,
+        color: onSurface,
+      ),
+      headlineMedium: tune(
+        dmSansBase.headlineMedium,
+        fontWeight: FontWeight.w600,
         letterSpacing: -0.4,
+        color: onSurface,
       ),
-      headlineSmall: getStyle(
-        baseText.headlineSmall,
-        fontWeight: FontWeight.w700,
-        letterSpacing: -0.4,
-      ),
-      titleLarge: getStyle(
-        baseText.titleLarge,
-        fontWeight: FontWeight.w700,
+      headlineSmall: tune(
+        dmSansBase.headlineSmall,
+        fontWeight: FontWeight.w600,
         letterSpacing: -0.3,
+        color: onSurface,
       ),
-      titleMedium: getStyle(
-        baseText.titleMedium,
+      titleLarge: tune(
+        dmSansBase.titleLarge,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.2,
+        color: onSurface,
+      ),
+      titleMedium: tune(
+        dmSansBase.titleMedium,
         fontWeight: FontWeight.w600,
         letterSpacing: -0.1,
+        color: onSurface,
       ),
-      titleSmall: getStyle(
-        baseText.titleSmall,
+      titleSmall: tune(
+        dmSansBase.titleSmall,
         fontWeight: FontWeight.w600,
+        letterSpacing: 0,
+        color: onSurface,
       ),
-      bodyLarge: getStyle(
-        baseText.bodyLarge,
-        letterSpacing: -0.1,
+      bodyLarge: tune(
+        dmSansBase.bodyLarge,
+        fontWeight: FontWeight.w400,
+        letterSpacing: 0,
+        color: onSurface,
       ),
-      bodyMedium: getStyle(
-        baseText.bodyMedium,
-        letterSpacing: -0.1,
+      bodyMedium: tune(
+        dmSansBase.bodyMedium,
+        fontWeight: FontWeight.w400,
+        letterSpacing: 0,
+        color: onSurface,
       ),
-      bodySmall: getStyle(
-        baseText.bodySmall,
+      bodySmall: tune(
+        dmSansBase.bodySmall,
+        fontWeight: FontWeight.w400,
+        letterSpacing: 0,
+        color: onSurfaceVariant,
       ),
-      labelLarge: getStyle(
-        baseText.labelLarge,
+      labelLarge: tune(
+        dmSansBase.labelLarge,
         fontWeight: FontWeight.w600,
-        letterSpacing: 0.1,
+        letterSpacing: 0,
+        color: onSurface,
       ),
-      labelMedium: getStyle(
-        baseText.labelMedium,
-        fontWeight: FontWeight.w600,
-      ),
-      labelSmall: getStyle(
-        baseText.labelSmall,
+      labelMedium: tune(
+        dmSansBase.labelMedium,
         fontWeight: FontWeight.w500,
-        letterSpacing: 0.3,
+        letterSpacing: 0.1,
+        color: onSurfaceVariant,
+      ),
+      labelSmall: tune(
+        dmSansBase.labelSmall,
+        fontWeight: FontWeight.w500,
+        letterSpacing: 0.2,
+        color: onSurfaceVariant,
       ),
     );
 
     return ThemeData(
       useMaterial3: true,
-      colorScheme: tunedScheme,
+      colorScheme: scheme,
+      canvasColor: surface,
       scaffoldBackgroundColor: background,
       textTheme: textTheme,
-      splashFactory: InkSparkle.splashFactory,
-      highlightColor: tunedScheme.primary.withValues(alpha: 0.06),
+      fontFamily: GoogleFonts.dmSans().fontFamily,
+      splashFactory: InkRipple.splashFactory,
+      highlightColor: primary.withValues(alpha: 0.05),
 
       appBarTheme: AppBarTheme(
-        backgroundColor: background,
+        backgroundColor: surface,
         surfaceTintColor: Colors.transparent,
-        foregroundColor: tunedScheme.onSurface,
+        foregroundColor: onSurface,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
-        titleTextStyle: textTheme.titleLarge,
-        titleSpacing: 20,
+        titleTextStyle: textTheme.titleLarge?.copyWith(fontSize: 19),
+        titleSpacing: 16,
+        shape: Border(bottom: BorderSide(color: outline, width: 1)),
         systemOverlayStyle: isDark
             ? SystemUiOverlayStyle.light.copyWith(
                 statusBarColor: Colors.transparent,
@@ -148,76 +274,68 @@ class AppTheme {
         color: surface,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-          side: BorderSide(color: outline),
+          borderRadius: BorderRadius.circular(radiusMedium),
+          side: BorderSide(color: outline, width: 1),
         ),
         margin: EdgeInsets.zero,
-        shadowColor: isDark
-            ? Colors.black.withValues(alpha: 0.6)
-            : Colors.black.withValues(alpha: 0.08),
+        shadowColor: Colors.transparent,
       ),
 
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: isDark
-            ? Colors.white.withValues(alpha: 0.05)
-            : surface,
-        hintStyle: getStyle(
-          null,
-          letterSpacing: 0,
-        ).copyWith(
-          color: tunedScheme.onSurfaceVariant.withValues(alpha: 0.6),
-          fontSize: 15,
+        fillColor: surface,
+        hintStyle: textTheme.bodyMedium?.copyWith(
+          color: onSurfaceVariant.withValues(alpha: 0.72),
+          fontSize: 14.5,
         ),
-        labelStyle: getStyle(
-          null,
+        labelStyle: textTheme.bodyMedium?.copyWith(
           fontWeight: FontWeight.w500,
-        ).copyWith(
-          color: tunedScheme.onSurfaceVariant,
+          color: onSurfaceVariant,
         ),
-        floatingLabelStyle: getStyle(
-          null,
+        floatingLabelStyle: textTheme.labelMedium?.copyWith(
           fontWeight: FontWeight.w600,
-        ).copyWith(
-          color: tunedScheme.primary,
+          color: primary,
         ),
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: 18,
-          vertical: 15,
+          horizontal: 14,
+          vertical: 12,
         ),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide(color: outline, width: 1.0),
+          borderRadius: BorderRadius.circular(radiusSmall),
+          borderSide: BorderSide(color: outline, width: 1),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide(color: outline, width: 1.0),
+          borderRadius: BorderRadius.circular(radiusSmall),
+          borderSide: BorderSide(color: outline, width: 1),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide(color: tunedScheme.primary, width: 1.8),
+          borderRadius: BorderRadius.circular(radiusSmall),
+          borderSide: BorderSide(color: primary, width: 1.5),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide(color: tunedScheme.error, width: 1.0),
+          borderRadius: BorderRadius.circular(radiusSmall),
+          borderSide: BorderSide(color: error, width: 1),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide(color: tunedScheme.error, width: 1.8),
+          borderRadius: BorderRadius.circular(radiusSmall),
+          borderSide: BorderSide(color: error, width: 1.5),
         ),
       ),
 
       listTileTheme: ListTileThemeData(
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(16)),
+          borderRadius: BorderRadius.all(Radius.circular(radiusSmall)),
         ),
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+        iconColor: onSurfaceVariant,
         titleTextStyle: textTheme.bodyLarge?.copyWith(
           fontWeight: FontWeight.w500,
-          color: tunedScheme.onSurface,
+          fontSize: 15,
+          color: onSurface,
         ),
         subtitleTextStyle: textTheme.bodySmall?.copyWith(
-          color: tunedScheme.onSurfaceVariant,
+          color: onSurfaceVariant,
+          fontSize: 13,
         ),
       ),
 
@@ -229,30 +347,28 @@ class AppTheme {
 
       chipTheme: ChipThemeData(
         side: BorderSide(color: outline),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        labelStyle: getStyle(
-          null,
+        backgroundColor: surface,
+        selectedColor: primary.withValues(alpha: isDark ? 0.22 : 0.12),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radiusSmall),
+        ),
+        labelStyle: textTheme.labelMedium?.copyWith(
           fontWeight: FontWeight.w500,
-        ).copyWith(
           fontSize: 13,
-          color: tunedScheme.onSurface,
+          color: onSurface,
         ),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       ),
 
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 15),
+          backgroundColor: primary,
+          foregroundColor: onPrimary,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(radiusSmall),
           ),
-          textStyle: getStyle(
-            null,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0.1,
-          ).copyWith(
-            fontSize: 15,
-          ),
+          textStyle: textTheme.labelLarge?.copyWith(fontSize: 14.5),
           elevation: 0,
         ),
       ),
@@ -261,94 +377,88 @@ class AppTheme {
         style: ElevatedButton.styleFrom(
           elevation: 0,
           shadowColor: Colors.transparent,
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 15),
+          backgroundColor: surface,
+          foregroundColor: onSurface,
+          side: BorderSide(color: outline),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(radiusSmall),
           ),
-          textStyle: getStyle(
-            null,
-            fontWeight: FontWeight.w600,
-          ).copyWith(
-            fontSize: 15,
-          ),
+          textStyle: textTheme.labelLarge?.copyWith(fontSize: 14.5),
         ),
       ),
 
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 15),
-          side: BorderSide(color: outline, width: 1.2),
+          foregroundColor: onSurface,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+          side: BorderSide(color: outlineStrong, width: 1),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(radiusSmall),
           ),
-          textStyle: getStyle(
-            null,
-            fontWeight: FontWeight.w600,
-          ).copyWith(
-            fontSize: 15,
-          ),
+          textStyle: textTheme.labelLarge?.copyWith(fontSize: 14.5),
         ),
       ),
 
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          textStyle: getStyle(
-            null,
-            fontWeight: FontWeight.w600,
-          ).copyWith(
-            fontSize: 14,
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          foregroundColor: primary,
+          textStyle: textTheme.labelLarge?.copyWith(fontSize: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(radiusSmall),
           ),
         ),
       ),
 
       floatingActionButtonTheme: FloatingActionButtonThemeData(
-        elevation: 4,
-        highlightElevation: 8,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        backgroundColor: tunedScheme.primary,
-        foregroundColor: tunedScheme.onPrimary,
-        extendedTextStyle: getStyle(null, fontWeight: FontWeight.w600),
+        elevation: 1,
+        focusElevation: 1,
+        hoverElevation: 2,
+        highlightElevation: 2,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radiusMedium),
+        ),
+        backgroundColor: primary,
+        foregroundColor: onPrimary,
+        extendedTextStyle: textTheme.labelLarge?.copyWith(
+          color: onPrimary,
+          fontSize: 14.5,
+        ),
       ),
 
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         backgroundColor: isDark
-            ? const Color(0xFF1E2640)
-            : const Color(0xFF1A1F2E),
-        contentTextStyle: getStyle(
-          null,
+            ? const Color(0xFF252A36)
+            : const Color(0xFF171A22),
+        contentTextStyle: textTheme.bodyMedium?.copyWith(
+          color: const Color(0xFFF3F5F9),
           fontWeight: FontWeight.w500,
-        ).copyWith(
-          color: Colors.white,
-          fontSize: 14,
+          fontSize: 13.5,
         ),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        elevation: 8,
+        actionTextColor: primaryDark,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radiusMedium),
+        ),
+        elevation: 0,
       ),
 
       dialogTheme: DialogThemeData(
         backgroundColor: surface,
         surfaceTintColor: Colors.transparent,
-        elevation: isDark ? 12 : 6,
-        shadowColor: Colors.black.withValues(alpha: isDark ? 0.5 : 0.15),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-        titleTextStyle: getStyle(
-          null,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.3,
-        ).copyWith(
-          fontSize: 20,
-          color: tunedScheme.onSurface,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radiusLarge),
+          side: BorderSide(color: outline),
         ),
-        contentTextStyle: getStyle(
-          null,
-        ).copyWith(
-          fontSize: 14.5,
-          color: tunedScheme.onSurfaceVariant,
+        titleTextStyle: textTheme.titleLarge?.copyWith(
+          fontSize: 18,
+          color: onSurface,
+        ),
+        contentTextStyle: textTheme.bodyMedium?.copyWith(
+          fontSize: 14,
+          color: onSurfaceVariant,
           height: 1.5,
         ),
       ),
@@ -358,12 +468,12 @@ class AppTheme {
         backgroundColor: surface,
         surfaceTintColor: Colors.transparent,
         modalBackgroundColor: surface,
-        elevation: isDark ? 16 : 8,
-        modalElevation: isDark ? 24 : 12,
-        dragHandleColor: tunedScheme.onSurfaceVariant.withValues(alpha: 0.3),
+        elevation: 0,
+        modalElevation: 0,
+        dragHandleColor: onSurfaceVariant.withValues(alpha: 0.35),
         dragHandleSize: const Size(36, 4),
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(radiusLarge)),
         ),
       ),
 
@@ -371,18 +481,16 @@ class AppTheme {
         backgroundColor: surface,
         elevation: 0,
         shadowColor: Colors.transparent,
-        indicatorColor: tunedScheme.primary.withValues(alpha: 0.12),
+        indicatorColor: primary.withValues(alpha: 0.14),
         indicatorShape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(radiusSmall),
         ),
         surfaceTintColor: Colors.transparent,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
-          return getStyle(
-            null,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            letterSpacing: 0,
-          ).copyWith(
+          return textTheme.labelSmall?.copyWith(
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            color: selected ? onSurface : onSurfaceVariant,
             fontSize: 11,
           );
         }),
@@ -390,47 +498,65 @@ class AppTheme {
 
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) return Colors.white;
-          return tunedScheme.onSurfaceVariant.withValues(alpha: 0.6);
+          if (states.contains(WidgetState.selected)) return onPrimary;
+          return onSurfaceVariant.withValues(alpha: 0.75);
         }),
         trackColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) {
-            return tunedScheme.primary;
-          }
-          return tunedScheme.onSurfaceVariant.withValues(alpha: 0.15);
+          if (states.contains(WidgetState.selected)) return primary;
+          return surfaceHigh;
         }),
-        trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
+        trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return Colors.transparent;
+          return outlineStrong;
+        }),
       ),
 
       tabBarTheme: TabBarThemeData(
-        labelStyle: getStyle(
-          null,
-          fontWeight: FontWeight.w700,
-        ).copyWith(
+        labelStyle: textTheme.labelLarge?.copyWith(
           fontSize: 13.5,
+          fontWeight: FontWeight.w600,
         ),
-        unselectedLabelStyle: getStyle(
-          null,
+        unselectedLabelStyle: textTheme.labelLarge?.copyWith(
+          fontSize: 13.5,
           fontWeight: FontWeight.w500,
-        ).copyWith(
-          fontSize: 13.5,
         ),
-        labelColor: tunedScheme.primary,
-        unselectedLabelColor: tunedScheme.onSurfaceVariant,
+        labelColor: onSurface,
+        unselectedLabelColor: onSurfaceVariant,
+        indicatorColor: primary,
         indicatorSize: TabBarIndicatorSize.label,
         dividerColor: Colors.transparent,
+        dividerHeight: 0,
       ),
 
       iconTheme: IconThemeData(
-        color: tunedScheme.onSurfaceVariant,
-        size: 22,
+        color: onSurfaceVariant,
+        size: 21,
       ),
 
       progressIndicatorTheme: ProgressIndicatorThemeData(
-        color: tunedScheme.primary,
-        linearTrackColor: tunedScheme.primary.withValues(alpha: 0.12),
-        circularTrackColor: tunedScheme.primary.withValues(alpha: 0.12),
-        strokeWidth: 3,
+        color: primary,
+        linearTrackColor: surfaceHigh,
+        circularTrackColor: surfaceHigh,
+        linearMinHeight: 5,
+        strokeWidth: 2.5,
+      ),
+
+      popupMenuTheme: PopupMenuThemeData(
+        color: surface,
+        elevation: 2,
+        shadowColor: Colors.black.withValues(alpha: 0.14),
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radiusMedium),
+          side: BorderSide(color: outline),
+        ),
+      ),
+
+      checkboxTheme: CheckboxThemeData(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(5),
+        ),
+        side: BorderSide(color: outlineStrong, width: 1.5),
       ),
     );
   }

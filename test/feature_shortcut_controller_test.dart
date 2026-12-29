@@ -53,7 +53,6 @@ void main() {
           'text_tools',
           'task_reminder',
           'borrow_lend',
-          'home_renters',
         ]),
       );
       expect(
@@ -82,6 +81,9 @@ void main() {
               'clipboard',
               'bill',
               'countdown',
+              'expense',
+              'password',
+              'home_renters',
             ]),
           ),
         ),
@@ -97,7 +99,15 @@ void main() {
   );
 
   test('an old pinned shortcut cannot open a retired screen', () async {
-    for (final retiredId in ['planner', 'bill', 'pdf_merge_split', 'clipboard']) {
+    for (final retiredId in [
+      'planner',
+      'bill',
+      'pdf_merge_split',
+      'clipboard',
+      'expense',
+      'password',
+      'home_renters',
+    ]) {
       final retiredController = FeatureShortcutController();
       initialFeature = retiredId;
       await retiredController.initialize();

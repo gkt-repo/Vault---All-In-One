@@ -230,7 +230,10 @@ class _TaskReminderScreenState extends State<TaskReminderScreen> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Delete'),
           ),
@@ -325,12 +328,12 @@ class _TaskReminderScreenState extends State<TaskReminderScreen> {
 
   Widget _sectionLabel(BuildContext context, String text) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+      padding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
       child: Text(
         text,
-        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-          color: Theme.of(context).colorScheme.primary,
-          fontWeight: FontWeight.w700,
+        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );
@@ -342,9 +345,9 @@ class _TaskReminderScreenState extends State<TaskReminderScreen> {
     final scheme = Theme.of(context).colorScheme;
     final subtitleLines = <String>[
       if (overdue)
-        'Overdue • ${Fmt.dateTime(when)}'
+        'Overdue · ${Fmt.dateTime(when)}'
       else
-        '${Fmt.dateTime(when)} • ${Fmt.relativeDays(when)}',
+        '${Fmt.dateTime(when)} · ${Fmt.relativeDays(when)}',
       if ((task.notes ?? '').trim().isNotEmpty) task.notes!.trim(),
     ];
 
@@ -354,12 +357,12 @@ class _TaskReminderScreenState extends State<TaskReminderScreen> {
       background: Container(
         margin: const EdgeInsets.symmetric(vertical: 4),
         decoration: BoxDecoration(
-          color: Colors.red,
-          borderRadius: BorderRadius.circular(16),
+          color: scheme.error,
+          borderRadius: BorderRadius.circular(12),
         ),
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 20),
-        child: const Icon(Icons.delete, color: Colors.white),
+        child: Icon(Icons.delete_outline, color: scheme.onError),
       ),
       onDismissed: (_) => _deleteWithUndo(task),
       child: Card(

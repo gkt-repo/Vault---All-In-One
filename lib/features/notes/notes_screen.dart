@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/db/dao.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/utils/format.dart';
 import '../../core/utils/ids.dart';
 import '../../core/vault/media_store.dart';
@@ -169,15 +170,22 @@ class _NotesScreenState extends State<NotesScreen> {
   }
 
   Widget _card(Note n) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
     final color = n.color != null ? Color(n.color!) : null;
     return GestureDetector(
       onTap: () => _open(n),
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: color?.withValues(alpha: 0.5) ??
-              Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-          borderRadius: BorderRadius.circular(16),
+          color: color?.withValues(alpha: isDark ? 0.18 : 0.45) ??
+              scheme.surface,
+          borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
+          border: Border.all(
+            color: color?.withValues(alpha: isDark ? 0.38 : 0.55) ??
+                scheme.outlineVariant,
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -318,7 +326,10 @@ class _NoteEditorState extends State<_NoteEditor> {
                             child: const Text('Cancel')),
                         FilledButton(
                             style: FilledButton.styleFrom(
-                                backgroundColor: Colors.red),
+                              backgroundColor: Theme.of(ctx).colorScheme.error,
+                              foregroundColor:
+                                  Theme.of(ctx).colorScheme.onError,
+                            ),
                             onPressed: () => Navigator.pop(ctx, true),
                             child: const Text('Delete')),
                       ],

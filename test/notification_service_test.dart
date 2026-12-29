@@ -97,7 +97,7 @@ void main() {
         channelCalls
             .where((c) => c.method == 'cancel')
             .map((c) => c.arguments['id']),
-        [101, 102],
+        [101, 102, 104],
       );
     },
   );

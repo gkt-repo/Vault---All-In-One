@@ -12,24 +12,19 @@ class ReminderReconciler {
       final id = bill['id'] as String;
       await notifications.cancel(bill['notifId'] as int?);
       final type = bill['type'] as String?;
+      // Bill Reminder and Home Renters were removed. Retain legacy bill rows
+      // for backup compatibility, but only reschedule active Borrow/Lend alarms.
       final isActiveEntry =
-          type == 'Renter' ||
           type == 'Lend' ||
           type == 'Amount Receivable' ||
           type == 'Borrow';
       int? notificationId;
-      // Bill Reminder was removed. Retain legacy bill rows for backup
-      // compatibility, but only reschedule active Borrow/Lend and Renter alarms.
       if (isActiveEntry && bill['paid'] != 1) {
         final date = DateTime.fromMillisecondsSinceEpoch(
           (bill['reminderDate'] ?? bill['dueDate']) as int,
         );
         final name = bill['name'];
         final (title, body) = switch (type) {
-          'Renter' => (
-            'Rent due: $name',
-            'Monthly rent is due to be received today.',
-          ),
           'Lend' || 'Amount Receivable' => (
             'Amount due: $name',
             'Your lent amount is due to be received today.',

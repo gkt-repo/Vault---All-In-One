@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -13,9 +12,9 @@ import '../../core/backup/auto_backup_manager.dart';
 import '../../core/backup/backup_service.dart';
 import '../../core/backup/cloud_backup_service.dart';
 import '../../core/settings/settings_provider.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/vault/picker_guard.dart';
 import '../../core/vault/vault_session.dart';
-import '../registry.dart';
 import 'home_order_provider.dart';
 
 Future<void> showSettingsSheet(BuildContext context) {
@@ -43,7 +42,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     final order = context.watch<HomeOrderProvider>();
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
 
     return SafeArea(
       child: SizedBox(
@@ -51,85 +49,32 @@ class _SettingsSheetState extends State<_SettingsSheet> {
         child: DefaultTabController(
           length: 2,
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Header with gradient strip
               Padding(
-                padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Settings',
-                        style: theme.textTheme.titleLarge?.copyWith(
-                          fontSize: 22,
-                          letterSpacing: -0.5,
-                        ),
-                      ),
-                    ),
-                    Container(
-                      height: 36,
-                      width: 36,
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerHigh,
-                        shape: BoxShape.circle,
-                      ),
-                      child: IconButton(
-                        icon: const Icon(Icons.close_rounded, size: 20),
-                        onPressed: () => Navigator.pop(context),
-                      ),
-                    ),
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text(
+                  'Settings',
+                  style: theme.textTheme.titleLarge?.copyWith(fontSize: 20),
+                ),
+              ),
+              Container(
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(color: scheme.outlineVariant),
+                  ),
+                ),
+                child: const TabBar(
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
+                  padding: EdgeInsets.symmetric(horizontal: 12),
+                  tabs: [
+                    Tab(text: 'General'),
+                    Tab(text: 'Data'),
                   ],
                 ),
               ),
-
-              // Custom TabBar
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Container(
-                  height: 46,
-                  decoration: BoxDecoration(
-                    color: isDark
-                        ? scheme.surfaceContainerHigh
-                        : scheme.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(24),
-                  ),
-                  child: TabBar(
-                    indicator: BoxDecoration(
-                      borderRadius: BorderRadius.circular(24),
-                      color: scheme.surface,
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(
-                            alpha: isDark ? 0.2 : 0.05,
-                          ),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    indicatorSize: TabBarIndicatorSize.tab,
-                    dividerColor: Colors.transparent,
-                    labelColor: scheme.primary,
-                    unselectedLabelColor: scheme.onSurfaceVariant,
-                    labelStyle: GoogleFonts.inter(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 14,
-                    ),
-                    unselectedLabelStyle: GoogleFonts.inter(
-                      fontWeight: FontWeight.w500,
-                      fontSize: 14,
-                    ),
-                    padding: const EdgeInsets.all(4),
-                    tabs: const [
-                      Tab(text: 'General'),
-                      Tab(text: 'Data'),
-                    ],
-                  ),
-                ),
-              ),
-
-              const SizedBox(height: 16),
-
               Expanded(
                 child: TabBarView(
                   children: [
@@ -149,14 +94,14 @@ class _SettingsSheetState extends State<_SettingsSheet> {
 
   Widget _sectionHeader(String title) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+      padding: const EdgeInsets.fromLTRB(20, 22, 20, 8),
       child: Text(
         title.toUpperCase(),
-        style: GoogleFonts.inter(
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-          color: Theme.of(context).colorScheme.primary,
-          letterSpacing: 1.0,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+          letterSpacing: 0.7,
         ),
       ),
     );
@@ -170,22 +115,14 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: isDark
-            ? []
-            : [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.02),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
-                ),
-              ],
+        borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
+        boxShadow: AppTheme.cardShadow(isDark),
       ),
       child: Material(
-        color: isDark ? scheme.surfaceContainerLow : scheme.surface,
+        color: scheme.surface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5)),
+          borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
+          side: BorderSide(color: scheme.outlineVariant),
         ),
         clipBehavior: Clip.antiAlias,
         child: Column(children: children),
@@ -197,10 +134,8 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     return Divider(
       height: 1,
       indent: 52,
-      endIndent: 16,
-      color: Theme.of(
-        context,
-      ).colorScheme.outlineVariant.withValues(alpha: 0.5),
+      endIndent: 0,
+      color: Theme.of(context).colorScheme.outlineVariant,
     );
   }
 
@@ -218,7 +153,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
         _settingsGroup(
           children: [
             ListTile(
-              leading: const Icon(Icons.brightness_medium_rounded),
+              leading: const Icon(Icons.brightness_medium_outlined),
               title: const Text('Theme'),
               trailing: DropdownButton<ThemeMode>(
                 value: settings.themeMode,
@@ -239,38 +174,31 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                   if (mode != null) settings.themeMode = mode;
                 },
               ),
-              shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-              ),
             ),
             _settingsDivider(),
             ListTile(
-              leading: const Icon(Icons.attach_money_rounded),
+              leading: const Icon(Icons.payments_outlined),
               title: const Text('Currency symbol'),
               trailing: Container(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
+                  horizontal: 10,
+                  vertical: 4,
                 ),
                 decoration: BoxDecoration(
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.primaryContainer.withValues(alpha: 0.5),
-                  borderRadius: BorderRadius.circular(8),
+                  color: Theme.of(context).colorScheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.outlineVariant,
+                  ),
                 ),
                 child: Text(
                   settings.currency,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.primary,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurface,
                   ),
                 ),
               ),
               onTap: () => _pickCurrency(context, settings),
-              shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.vertical(
-                  bottom: Radius.circular(20),
-                ),
-              ),
             ),
           ],
         ),
@@ -279,19 +207,14 @@ class _SettingsSheetState extends State<_SettingsSheet> {
         _settingsGroup(
           children: [
             ListTile(
-              leading: const Icon(Icons.restart_alt_rounded),
+              leading: const Icon(Icons.restart_alt_outlined),
               title: const Text('Reset tile layout'),
-              subtitle: const Text('Restore default order & show all tools'),
-              trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+              subtitle: const Text('Restore default order and show all tools'),
+              trailing: const Icon(Icons.chevron_right, size: 19),
               onTap: () {
                 order.resetOrder();
                 Navigator.pop(context);
               },
-              shape: RoundedRectangleBorder(
-                borderRadius: order.hiddenFeatures.isEmpty
-                    ? BorderRadius.circular(20)
-                    : const BorderRadius.vertical(top: Radius.circular(20)),
-              ),
             ),
             if (order.hiddenFeatures.isNotEmpty) ...[
               _settingsDivider(),
@@ -305,10 +228,18 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               for (var i = 0; i < order.hiddenFeatures.length; i++) ...[
                 if (i > 0) _settingsDivider(),
                 ListTile(
-                  leading: Icon(
-                    order.hiddenFeatures[i].icon,
-                    color: order.hiddenFeatures[i].color,
-                    size: 20,
+                  leading: Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: order.hiddenFeatures[i].color,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(
+                      order.hiddenFeatures[i].icon,
+                      color: Colors.white,
+                      size: 16,
+                    ),
                   ),
                   title: Text(order.hiddenFeatures[i].title),
                   trailing: TextButton(
@@ -323,7 +254,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                   shape: i == order.hiddenFeatures.length - 1
                       ? const RoundedRectangleBorder(
                           borderRadius: BorderRadius.vertical(
-                            bottom: Radius.circular(20),
+                            bottom: Radius.circular(AppTheme.radiusMedium),
                           ),
                         )
                       : null,
@@ -333,24 +264,18 @@ class _SettingsSheetState extends State<_SettingsSheet> {
           ],
         ),
 
-        const SizedBox(height: 32),
+        const SizedBox(height: 28),
         Center(
           child: Column(
             children: [
               Text(
                 'CampusVault',
-                style: GoogleFonts.inter(
-                  fontWeight: FontWeight.w600,
-                  color: Theme.of(context).colorScheme.onSurface,
-                ),
+                style: Theme.of(context).textTheme.titleSmall,
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 2),
               Text(
-                '${FeatureRegistry.all.length} tools • Version 4.0.0',
-                style: GoogleFonts.inter(
-                  fontSize: 12,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+                'Version 4.1.0',
+                style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
           ),
@@ -371,27 +296,19 @@ class _SettingsSheetState extends State<_SettingsSheet> {
         _settingsGroup(
           children: [
             ListTile(
-              leading: const Icon(Icons.file_download_rounded),
+              leading: const Icon(Icons.file_download_outlined),
               title: const Text('Export backup'),
-              subtitle: const Text('Save encrypted vault data to a file'),
-              trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+              subtitle: const Text('Save encrypted data to a file'),
+              trailing: const Icon(Icons.chevron_right, size: 19),
               onTap: () => _exportLocalBackup(context),
-              shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-              ),
             ),
             _settingsDivider(),
             ListTile(
-              leading: const Icon(Icons.file_upload_rounded),
+              leading: const Icon(Icons.file_upload_outlined),
               title: const Text('Import backup'),
-              subtitle: const Text('Restore from a previous backup file'),
-              trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+              subtitle: const Text('Restore from a backup file'),
+              trailing: const Icon(Icons.chevron_right, size: 19),
               onTap: () => _importLocalBackup(context),
-              shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.vertical(
-                  bottom: Radius.circular(20),
-                ),
-              ),
             ),
           ],
         ),
@@ -406,10 +323,10 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                 final user = snapshot.data;
                 if (user == null) {
                   return ListTile(
-                    leading: const Icon(Icons.cloud_queue_rounded),
+                    leading: const Icon(Icons.cloud_outlined),
                     title: const Text('Sign in to Google Drive'),
                     subtitle: const Text('Enable automatic cloud backups'),
-                    trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                    trailing: const Icon(Icons.chevron_right, size: 19),
                     onTap: () async {
                       try {
                         await PickerGuard.run(
@@ -426,9 +343,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                         }
                       }
                     },
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20),
-                    ),
                   );
                 }
 
@@ -456,33 +370,33 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                       ),
                       shape: const RoundedRectangleBorder(
                         borderRadius: BorderRadius.vertical(
-                          top: Radius.circular(20),
+                          top: Radius.circular(AppTheme.radiusMedium),
                         ),
                       ),
                     ),
                     _settingsDivider(),
                     ListTile(
-                      leading: const Icon(Icons.cloud_upload_rounded),
+                      leading: const Icon(Icons.cloud_upload_outlined),
                       title: const Text('Back up now'),
                       trailing: const Icon(
-                        Icons.chevron_right_rounded,
-                        size: 20,
+                        Icons.chevron_right,
+                        size: 19,
                       ),
                       onTap: () => _runCloudBackup(context, settings),
                     ),
                     _settingsDivider(),
                     ListTile(
-                      leading: const Icon(Icons.cloud_download_rounded),
+                      leading: const Icon(Icons.cloud_download_outlined),
                       title: const Text('Restore from cloud'),
                       trailing: const Icon(
-                        Icons.chevron_right_rounded,
-                        size: 20,
+                        Icons.chevron_right,
+                        size: 19,
                       ),
                       onTap: () => _runCloudRestore(context),
                     ),
                     _settingsDivider(),
                     ListTile(
-                      leading: const Icon(Icons.schedule_rounded),
+                      leading: const Icon(Icons.schedule_outlined),
                       title: const Text('Backup schedule'),
                       subtitle: Text(
                         settings.cloudBackupSchedule == 'none'
@@ -490,15 +404,15 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                             : '${settings.cloudBackupSchedule[0].toUpperCase()}${settings.cloudBackupSchedule.substring(1)} · prepares while unlocked, uploads in background',
                       ),
                       trailing: const Icon(
-                        Icons.chevron_right_rounded,
-                        size: 20,
+                        Icons.chevron_right,
+                        size: 19,
                       ),
                       onTap: () => _pickBackupSchedule(context, settings),
                     ),
                     if (settings.lastCloudBackupTime != null) ...[
                       _settingsDivider(),
                       ListTile(
-                        leading: const Icon(Icons.history_rounded),
+                        leading: const Icon(Icons.history),
                         title: const Text('Last backup'),
                         subtitle: Text(
                           DateFormat(
@@ -509,15 +423,15 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                     ],
                     _settingsDivider(),
                     ListTile(
-                      leading: const Icon(Icons.delete_outline_rounded),
+                      leading: const Icon(Icons.delete_outline),
                       title: const Text('Delete cloud backup'),
                       trailing: const Icon(
-                        Icons.chevron_right_rounded,
-                        size: 20,
+                        Icons.chevron_right,
+                        size: 19,
                       ),
                       shape: const RoundedRectangleBorder(
                         borderRadius: BorderRadius.vertical(
-                          bottom: Radius.circular(20),
+                          bottom: Radius.circular(AppTheme.radiusMedium),
                         ),
                       ),
                       onTap: () async {

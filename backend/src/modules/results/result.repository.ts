@@ -12,8 +12,8 @@
 
 import prisma from '../../config/database';
 import { CacheResultDto } from './result.dto';
-import { StudentWithDetails } from './result.types';
-import { parseRollNumber } from '../../utils/rollNumber';
+import { RankingEntry, StudentWithDetails } from './result.types';
+import { normalizeBranchName, parseRollNumber } from '../../utils/rollNumber';
 
 // ─── Raw SQL result row shape ─────────────────────────────────────────────────
 
@@ -23,13 +23,25 @@ interface RankingRow {
   year_rank: bigint;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-
-function getBranchRankThreshold(branch: string): number {
-  if (branch.includes('Mathematics')) return 45;
-  if (branch.includes('Material Science')) return 30;
-  return 100;
+interface RankingListRow {
+  rank: bigint;
+  total_count: bigint;
+  roll_no: string;
+  name: string;
+  branch: string;
+  programme: string;
+  latest_semester: number;
+  cgpa: number;
+  sgpa: number;
 }
+
+export type FindRankingsParams =
+  | { scope: 'branch'; batch: string; branch: string; programme: string }
+  | { scope: 'year'; batch: string };
+
+const MAX_RANKINGS_ROWS = 5000;
+
+// ─────────────────────────────────────────────────────────────────────────────
 
 export const resultRepository = {
   /**
@@ -56,27 +68,9 @@ export const resultRepository = {
 
     if (!student) return null;
 
-    const threshold = getBranchRankThreshold(student.branch);
-
-    // Count only students in the same batch AND branch (e.g., only 24BMA...)
-    const branchBatchCount = await prisma.student.count({
-      where: { branch: student.branch, batch: student.batch },
-    });
-
-    if (branchBatchCount < threshold) {
-      return {
-        ...student,
-        rankings: { branchRank: 0, yearRank: 0 },
-        semesterResults: student.semesterResults.map((sr) => ({
-          ...sr,
-          subjects: sr.subjects,
-        })),
-      };
-    }
-
     // Two rankings only:
-    //   branch_rank → within the same batch + branch (e.g. only 24BMA students)
-    //   year_rank   → within the same batch year across all branches (e.g. all 24XXX students)
+    //   branch_rank → within the same batch + branch + programme (keeps B.Tech & Dual Degree separate)
+    //   year_rank   → within the same batch year across all branches & programmes
     //
     // IMPORTANT: Window functions are evaluated AFTER the WHERE clause in PostgreSQL.
     // Wrapping in a subquery ensures RANK() runs over ALL students first, then
@@ -86,41 +80,27 @@ export const resultRepository = {
       FROM (
         SELECT
           roll_no,
-          RANK() OVER(PARTITION BY branch, batch ORDER BY cgpa DESC) AS branch_rank,
-          RANK() OVER(PARTITION BY batch         ORDER BY cgpa DESC) AS year_rank
+          RANK() OVER(PARTITION BY branch, batch, programme ORDER BY cgpa DESC) AS branch_rank,
+          RANK() OVER(PARTITION BY batch                    ORDER BY cgpa DESC) AS year_rank
         FROM students
       ) AS ranked
       WHERE roll_no = ${rollNo}
     `;
 
-    // Year rank is only revealed when ALL branches in this batch year have
-    // individually met their thresholds (same rules: 45 for Maths, 30 for
-    // Material Science, 100 for everything else).
-    const batchBranchCounts = await prisma.$queryRaw<{ branch: string; count: number }[]>`
-      SELECT branch, COUNT(*)::int AS count
-      FROM students
-      WHERE batch = ${student.batch}
-      GROUP BY branch
-    `;
-
-    const allBranchesUnlocked = batchBranchCounts.every(
-      ({ branch, count }) => count >= getBranchRankThreshold(branch),
-    );
-
     // Note: PostgreSQL RANK() returns bigint; convert to number for the API.
+    // If the student was deleted between findUnique and the ranking query,
+    // treat it as a cache miss instead of fabricating rank #1.
     const r = rankingRows[0];
+    if (!r) return null;
     const rankings = {
-      branchRank: Number(r?.branch_rank ?? 1),
-      yearRank:   allBranchesUnlocked ? Number(r?.year_rank ?? 1) : 0,
+      branchRank: Number(r.branch_rank),
+      yearRank:   Number(r.year_rank),
     };
 
     return {
       ...student,
       rankings,
-      semesterResults: student.semesterResults.map((sr) => ({
-        ...sr,
-        subjects: sr.subjects,
-      })),
+      semesterResults: student.semesterResults,
     };
   },
 
@@ -137,15 +117,35 @@ export const resultRepository = {
    * does not leave the database in an inconsistent state.
    */
   async upsertStudent(dto: CacheResultDto): Promise<void> {
-    // Infer branch/programme from roll number if not supplied by Flutter
+    // Infer branch/programme from roll number when missing or "Unknown",
+    // and canonicalize known branch name aliases so rankings never split.
     const parsed = parseRollNumber(dto.rollNo);
+    const rawBranch = dto.branch?.trim();
+    const rawProgramme = dto.programme?.trim();
     const branch =
-      dto.branch && dto.branch.trim().length > 0 ? dto.branch.trim() : parsed.branch;
+      rawBranch && rawBranch.toLowerCase() !== 'unknown'
+        ? normalizeBranchName(rawBranch)
+        : parsed.branch;
     const programme =
-      dto.programme && dto.programme.trim().length > 0
-        ? dto.programme.trim()
+      rawProgramme && rawProgramme.toLowerCase() !== 'unknown'
+        ? rawProgramme
         : parsed.programme;
     const batch = parsed.batch;
+
+    // Determine the highest semester present across top-level DTO and pastSemesters
+    // so a defaulted semester=0 never downgrades an existing student snapshot.
+    const latestPast = dto.pastSemesters?.reduce<
+      NonNullable<CacheResultDto['pastSemesters']>[number] | undefined
+    >(
+      (best, cur) => (!best || cur.semester > best.semester ? cur : best),
+      undefined,
+    );
+    const useLatestPast =
+      latestPast !== undefined &&
+      (dto.semester === 0 || latestPast.semester > dto.semester);
+    const topSemester = useLatestPast ? latestPast.semester : dto.semester;
+    const topCgpa = useLatestPast ? latestPast.cgpa : dto.cgpa;
+    const topSgpa = useLatestPast ? latestPast.sgpa : dto.sgpa;
 
     await prisma.$transaction(async (tx) => {
       const existing = await tx.student.findUnique({
@@ -153,7 +153,9 @@ export const resultRepository = {
         select: { latestSemester: true },
       });
       const shouldPromoteLatest =
-        !existing || dto.semester === 0 || dto.semester >= existing.latestSemester;
+        !existing ||
+        (topSemester > 0 && topSemester >= existing.latestSemester) ||
+        (topSemester === 0 && existing.latestSemester === 0);
 
       // 1. Upsert the student row without regressing latest semester summary
       await tx.student.upsert({
@@ -164,9 +166,9 @@ export const resultRepository = {
           branch,
           programme,
           batch,
-          latestSemester: dto.semester,
-          cgpa:           dto.cgpa,
-          sgpa:           dto.sgpa,
+          latestSemester: topSemester,
+          cgpa:           topCgpa,
+          sgpa:           topSgpa,
         },
         update: {
           name:           dto.name,
@@ -175,53 +177,58 @@ export const resultRepository = {
           batch,
           ...(shouldPromoteLatest
             ? {
-                latestSemester: dto.semester,
-                cgpa:           dto.cgpa,
-                sgpa:           dto.sgpa,
+                latestSemester: topSemester,
+                cgpa:           topCgpa,
+                sgpa:           topSgpa,
               }
             : {}),
         },
       });
 
-      // 2. Upsert the semester_result row (current semester)
-      const semesterResult = await tx.semesterResult.upsert({
-        where: {
-          rollNo_semester: { rollNo: dto.rollNo, semester: dto.semester },
-        },
-        create: {
-          rollNo:   dto.rollNo,
-          semester: dto.semester,
-          sgpa:     dto.sgpa,
-          cgpa:     dto.cgpa,
-        },
-        update: {
-          sgpa: dto.sgpa,
-          cgpa: dto.cgpa,
-        },
-      });
-
-      // Clear old subjects for THIS specific semester and insert the fresh ones
-      await tx.subject.deleteMany({
-        where: { semesterResultId: semesterResult.id },
-      });
-
-      if (dto.subjects && dto.subjects.length > 0) {
-        await tx.subject.createMany({
-          data: dto.subjects.map((sub) => ({
-            semesterResultId: semesterResult.id,
-            subjectCode:      sub.subjectCode,
-            subjectName:      sub.subjectName,
-            credits:          sub.credits,
-            grade:            sub.grade,
-            gradePoints:      sub.gradePoints,
-          })),
+      // 2. Upsert the semester_result row for dto.semester unless it's a defaulted
+      //    semester=0 and real pastSemesters were supplied.
+      const shouldStoreTopRow =
+        dto.semester > 0 || !dto.pastSemesters || dto.pastSemesters.length === 0;
+      if (shouldStoreTopRow) {
+        const semesterResult = await tx.semesterResult.upsert({
+          where: {
+            rollNo_semester: { rollNo: dto.rollNo, semester: dto.semester },
+          },
+          create: {
+            rollNo:   dto.rollNo,
+            semester: dto.semester,
+            sgpa:     dto.sgpa,
+            cgpa:     dto.cgpa,
+          },
+          update: {
+            sgpa: dto.sgpa,
+            cgpa: dto.cgpa,
+          },
         });
+
+        // Clear old subjects for THIS specific semester and insert the fresh ones
+        await tx.subject.deleteMany({
+          where: { semesterResultId: semesterResult.id },
+        });
+
+        if (dto.subjects && dto.subjects.length > 0) {
+          await tx.subject.createMany({
+            data: dto.subjects.map((sub) => ({
+              semesterResultId: semesterResult.id,
+              subjectCode:      sub.subjectCode,
+              subjectName:      sub.subjectName,
+              credits:          sub.credits,
+              grade:            sub.grade,
+              gradePoints:      sub.gradePoints,
+            })),
+          });
+        }
       }
 
       // 3. Upsert past semesters if provided
       if (dto.pastSemesters && dto.pastSemesters.length > 0) {
         for (const ps of dto.pastSemesters) {
-          if (ps.semester === dto.semester) continue; // Already upserted above
+          if (shouldStoreTopRow && ps.semester === dto.semester) continue; // Already upserted above
           const psResult = await tx.semesterResult.upsert({
             where: {
               rollNo_semester: { rollNo: dto.rollNo, semester: ps.semester },
@@ -258,6 +265,104 @@ export const resultRepository = {
         }
       }
     });
+  },
+
+  /**
+   * Returns cached roll numbers matching [prefix] whose trailing numeric
+   * serial is strictly greater than [after], sorted in ascending serial order.
+   * When [freshDays] is provided, only students updated within the last
+   * [freshDays] days are returned so older cached rows can be refreshed.
+   */
+  async findCachedRollsByPrefix(
+    prefix: string,
+    after: number,
+    freshDays?: number,
+  ): Promise<string[]> {
+    const minUpdatedAt = freshDays
+      ? new Date(Date.now() - freshDays * 24 * 60 * 60 * 1000)
+      : undefined;
+    const rows = await prisma.student.findMany({
+      where: {
+        rollNo: { startsWith: prefix },
+        ...(minUpdatedAt ? { updatedAt: { gte: minUpdatedAt } } : {}),
+      },
+      select: { rollNo: true },
+      orderBy: { rollNo: 'asc' },
+    });
+
+    const pattern = new RegExp(`^${prefix}(\\d+)$`);
+    const matched: Array<{ num: number; rollNo: string }> = [];
+    for (const row of rows) {
+      const m = pattern.exec(row.rollNo);
+      if (!m) continue;
+      const num = Number.parseInt(m[1], 10);
+      if (Number.isInteger(num) && num > after) {
+        matched.push({ num, rollNo: row.rollNo });
+      }
+    }
+    matched.sort((a, b) => a.num - b.num);
+    return matched.slice(0, 500).map((item) => item.rollNo);
+  },
+
+  /**
+   * Returns all students in a branch cohort or batch year ordered by rank.
+   *
+   * Matches the exact partition definitions used in findByRollNo:
+   *   • branch → batch + branch + programme
+   *   • year   → batch across all branches & programmes
+   */
+  async findRankings(
+    params: FindRankingsParams,
+  ): Promise<{ total: number; entries: RankingEntry[] }> {
+    const rows =
+      params.scope === 'branch'
+        ? await prisma.$queryRaw<RankingListRow[]>`
+            SELECT
+              RANK() OVER (ORDER BY cgpa DESC) AS rank,
+              COUNT(*) OVER () AS total_count,
+              roll_no,
+              name,
+              branch,
+              programme,
+              latest_semester,
+              cgpa,
+              sgpa
+            FROM students
+            WHERE batch = ${params.batch}
+              AND branch = ${params.branch}
+              AND programme = ${params.programme}
+            ORDER BY cgpa DESC, roll_no ASC
+            LIMIT ${MAX_RANKINGS_ROWS}
+          `
+        : await prisma.$queryRaw<RankingListRow[]>`
+            SELECT
+              RANK() OVER (ORDER BY cgpa DESC) AS rank,
+              COUNT(*) OVER () AS total_count,
+              roll_no,
+              name,
+              branch,
+              programme,
+              latest_semester,
+              cgpa,
+              sgpa
+            FROM students
+            WHERE batch = ${params.batch}
+            ORDER BY cgpa DESC, roll_no ASC
+            LIMIT ${MAX_RANKINGS_ROWS}
+          `;
+
+    const total = rows.length > 0 ? Number(rows[0].total_count) : 0;
+    const entries: RankingEntry[] = rows.map((row) => ({
+      rank: Number(row.rank),
+      rollNo: row.roll_no,
+      name: row.name,
+      branch: row.branch,
+      programme: row.programme,
+      latestSemester: Number(row.latest_semester),
+      cgpa: Number(row.cgpa),
+      sgpa: Number(row.sgpa),
+    }));
+    return { total, entries };
   },
 
   /**

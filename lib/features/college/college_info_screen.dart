@@ -2,8 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/theme/app_theme.dart';
 import 'college_models.dart';
-import 'nith_batch_prefetcher.dart';
 import 'nith_result_scraper.dart';
 import 'result_lookup.dart';
 import 'result_api_service.dart';
@@ -20,42 +20,41 @@ class CollegeInfoScreen extends StatefulWidget {
 
 class _CollegeInfoScreenState extends State<CollegeInfoScreen> {
   final _rollNumber = TextEditingController();
-  College? _selectedCollege;
+  final College _selectedCollege = nitHamirpur;
 
   List<_CollegeAction> get _actions => [
     _CollegeAction(
       title: 'Result',
-      subtitle: 'Check your latest result',
-      icon: Icons.assessment_rounded,
-      color: const Color(0xFF4F6DF5),
+      subtitle: 'Latest semester grades',
+      icon: Icons.assessment_outlined,
+      color: const Color(0xFF394BBF),
       onTap: _showResultDialog,
     ),
     _CollegeAction(
       title: 'Syllabus',
-      subtitle: 'Course structure & curriculum',
-      icon: Icons.menu_book_rounded,
-      color: const Color(0xFF0A9B83),
+      subtitle: 'Course structure',
+      icon: Icons.menu_book_outlined,
+      color: const Color(0xFF0B7A66),
       onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SyllabusScreen())),
     ),
     _CollegeAction(
       title: 'Notices',
-      subtitle: 'Latest office orders',
-      icon: Icons.campaign_rounded,
-      color: const Color(0xFFE47735),
+      subtitle: 'Office orders',
+      icon: Icons.campaign_outlined,
+      color: const Color(0xFFBF5416),
       onTap: () => _open(Uri.parse('https://nith.ac.in/notices-office-orders')),
     ),
     _CollegeAction(
-      title: 'More',
-      subtitle: 'Admissions, calendar & more',
-      icon: Icons.grid_view_rounded,
-      color: const Color(0xFF8A55D1),
+      title: 'More links',
+      subtitle: 'Calendar, admissions',
+      icon: Icons.open_in_new,
+      color: const Color(0xFFB42D43),
       onTap: _showMore,
     ),
   ];
 
   @override
   void dispose() {
-    NithBatchPrefetcher.cancelActive();
     _rollNumber.dispose();
     super.dispose();
   }
@@ -285,71 +284,37 @@ class _CollegeInfoScreenState extends State<CollegeInfoScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(_selectedCollege == null ? 'College Info' : _selectedCollege!.name),
-        leading: _selectedCollege == null
-            ? null
-            : IconButton(
-                icon: const Icon(Icons.arrow_back),
-                tooltip: 'All colleges',
-                onPressed: () => setState(() => _selectedCollege = null),
-              ),
+        title: Text(_selectedCollege.name),
       ),
-      body: _selectedCollege == null ? _buildCollegeList(context) : _buildCollegeOptions(context),
+      body: _buildCollegeOptions(context),
     );
   }
 
-  Widget _buildCollegeList(BuildContext context) => ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Text('Choose your college', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 4),
-          Text('Select a college to view its student resources.', style: Theme.of(context).textTheme.bodyMedium),
-          const SizedBox(height: 14),
-          Card(
-            clipBehavior: Clip.antiAlias,
-            child: ListTile(
-              leading: CircleAvatar(
-                backgroundColor: Theme.of(context).colorScheme.primary.withValues(alpha: .12),
-                child: Icon(Icons.school_rounded, color: Theme.of(context).colorScheme.primary),
-              ),
-              title: Text(nitHamirpur.name),
-              subtitle: const Text('Official student resources'),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: () => setState(() => _selectedCollege = nitHamirpur),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Card(
-            child: ListTile(
-              leading: CircleAvatar(
-                backgroundColor: Colors.grey.withValues(alpha: .12),
-                child: const Icon(Icons.add_business_rounded, color: Colors.grey),
-              ),
-              title: const Text('More colleges coming soon'),
-              subtitle: const Text('We are adding more college resources.'),
+  Widget _buildCollegeOptions(BuildContext context) {
+    final actions = _actions;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        for (var i = 0; i < actions.length; i += 2) ...[
+          if (i > 0) const SizedBox(height: 10),
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: _ActionCard(action: actions[i])),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: i + 1 < actions.length
+                      ? _ActionCard(action: actions[i + 1])
+                      : const SizedBox.shrink(),
+                ),
+              ],
             ),
           ),
         ],
-      );
-
-  Widget _buildCollegeOptions(BuildContext context) => ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Text('What do you need?', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 4),
-          Text('Quick access to the most useful college links.', style: Theme.of(context).textTheme.bodyMedium),
-          const SizedBox(height: 14),
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: _actions.length,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2, crossAxisSpacing: 12, mainAxisSpacing: 12, childAspectRatio: 1.35,
-            ),
-            itemBuilder: (_, index) => _ActionCard(action: _actions[index]),
-          ),
-        ],
-      );
+      ],
+    );
+  }
 }
 
 class _ResultLookupDialog extends StatelessWidget {
@@ -388,7 +353,13 @@ class _CollegeAction {
   final IconData icon;
   final Color color;
   final VoidCallback onTap;
-  _CollegeAction({required this.title, required this.subtitle, required this.icon, required this.color, required this.onTap});
+  _CollegeAction({
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.color,
+    required this.onTap,
+  });
 }
 
 class _ActionCard extends StatelessWidget {
@@ -396,21 +367,61 @@ class _ActionCard extends StatelessWidget {
   const _ActionCard({required this.action});
 
   @override
-  Widget build(BuildContext context) => Card(
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
+        boxShadow: AppTheme.cardShadow(isDark),
+      ),
+      child: Material(
+        color: scheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
+          side: BorderSide(color: scheme.outlineVariant),
+        ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: action.onTap,
           child: Padding(
             padding: const EdgeInsets.all(14),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-              CircleAvatar(radius: 19, backgroundColor: action.color.withValues(alpha: .12), child: Icon(action.icon, color: action.color, size: 21)),
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(action.title, style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: 2),
-                Text(action.subtitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall),
-              ]),
-            ]),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: action.color,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(action.icon, color: Colors.white, size: 19),
+                ),
+                const SizedBox(height: 14),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      action.title,
+                      style: theme.textTheme.titleSmall?.copyWith(fontSize: 15),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      action.subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
-      );
+      ),
+    );
+  }
 }

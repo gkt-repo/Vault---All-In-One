@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'college_models.dart';
 import 'nith_batch_prefetcher.dart';
 import 'nith_result_scraper.dart';
+import 'rankings_list_screen.dart';
 import 'result_api_service.dart';
 import 'result_webview_screen.dart';
 
@@ -58,21 +59,15 @@ class _ResultScreenState extends State<ResultScreen> {
     );
     if (!mounted || savedCount <= 0) return;
 
-    if (_resultData.rankings.branchRank == 0 ||
-        _resultData.rankings.yearRank == 0) {
-      final cacheResp = await ResultApiService.checkCache(_resultData.rollNo);
-      if (!mounted) return;
-      if (cacheResp.cached && cacheResp.data != null) {
-        setState(() => _resultData = cacheResp.data!);
-      }
+    final cacheResp = await ResultApiService.checkCache(_resultData.rollNo);
+    if (!mounted) return;
+    if (cacheResp.cached && cacheResp.data != null) {
+      setState(() => _resultData = cacheResp.data!);
     }
   }
 
   Future<void> _syncWithOfficialPortal({required bool isManual}) async {
     if (_isBackgroundChecking || _isManualRefreshing) return;
-    if (isManual) {
-      NithBatchPrefetcher.cancelActive();
-    }
 
     setState(() {
       if (isManual) {
@@ -319,8 +314,32 @@ class _ResultScreenState extends State<ResultScreen> {
     );
   }
 
+  void _openRankings(RankingListScope scope) {
+    final batch = _resultData.batch.trim().isNotEmpty
+        ? _resultData.batch.trim()
+        : widget.year.trim();
+    final rank = scope == RankingListScope.branch
+        ? _resultData.rankings.branchRank
+        : _resultData.rankings.yearRank;
+
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => RankingsListScreen(
+          scope: scope,
+          batch: batch,
+          branch: _resultData.branch,
+          programme: _resultData.programme,
+          highlightRollNo: _resultData.rollNo,
+          highlightName: _resultData.name,
+          highlightRank: rank,
+          highlightCgpa: _resultData.cgpa,
+        ),
+      ),
+    );
+  }
+
   Widget _buildRankings(BuildContext context) {
-    // Full locked state — branch threshold not yet met
+    // Fallback when rankings have not been synced from the backend yet
     if (_resultData.rankings.branchRank == 0) {
       return Container(
         padding: const EdgeInsets.all(16),
@@ -332,14 +351,14 @@ class _ResultScreenState extends State<ResultScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Rankings Locked 🔒',
+              'Rankings Unavailable',
               style: Theme.of(context).textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.bold,
                   ),
             ),
             const SizedBox(height: 8),
             Text(
-              'Rankings unlock once enough students from your batch & branch have checked their results.',
+              'Rankings will appear once this result is synced with the server.',
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
@@ -349,7 +368,18 @@ class _ResultScreenState extends State<ResultScreen> {
       );
     }
 
-    // Branch is unlocked — show both badges (year badge self-locks if yearRank == 0)
+    final batch = _resultData.batch.trim().isNotEmpty
+        ? _resultData.batch.trim()
+        : widget.year.trim();
+    final canOpenBranch =
+        _resultData.rankings.branchRank > 0 &&
+        batch.isNotEmpty &&
+        _resultData.branch.trim().isNotEmpty &&
+        _resultData.programme.trim().isNotEmpty;
+    final canOpenYear =
+        _resultData.rankings.yearRank > 0 && batch.isNotEmpty;
+
+    // Rankings available — show both badges
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -365,6 +395,13 @@ class _ResultScreenState extends State<ResultScreen> {
                   fontWeight: FontWeight.bold,
                 ),
           ),
+          const SizedBox(height: 2),
+          Text(
+            'Tap a rank to view full list',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+          ),
           const SizedBox(height: 16),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
@@ -372,10 +409,16 @@ class _ResultScreenState extends State<ResultScreen> {
               _RankBadge(
                 label: 'Branch Rank',
                 rank: _resultData.rankings.branchRank,
+                onTap: canOpenBranch
+                    ? () => _openRankings(RankingListScope.branch)
+                    : null,
               ),
               _RankBadge(
                 label: 'Year Rank',
                 rank: _resultData.rankings.yearRank,
+                onTap: canOpenYear
+                    ? () => _openRankings(RankingListScope.year)
+                    : null,
               ),
             ],
           ),
@@ -541,59 +584,98 @@ class _StatCard extends StatelessWidget {
 class _RankBadge extends StatelessWidget {
   final String label;
   final int rank;
+  final VoidCallback? onTap;
 
-  const _RankBadge({required this.label, required this.rank});
+  const _RankBadge({required this.label, required this.rank, this.onTap});
 
   @override
   Widget build(BuildContext context) {
     final isLocked = rank == 0;
-    return Column(
-      children: [
-        Container(
-          width: 56,
-          height: 56,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: isLocked
-                ? Theme.of(context).colorScheme.surfaceContainerHighest
-                : Theme.of(context).colorScheme.primaryContainer,
-            border: isLocked
-                ? Border.all(
-                    color: Theme.of(context).colorScheme.outlineVariant,
-                    width: 1.5,
-                  )
-                : null,
-          ),
-          alignment: Alignment.center,
-          child: isLocked
-              ? Icon(
-                  Icons.lock_rounded,
-                  size: 22,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                )
-              : Text(
-                  '#$rank',
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: rank >= 100 ? 14 : 18,
-                    color: Theme.of(context).colorScheme.onPrimaryContainer,
-                  ),
-                ),
-        ),
-        const SizedBox(height: 8),
-        Text(label, style: Theme.of(context).textTheme.bodySmall),
-        if (isLocked)
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text(
-              'Not yet unlocked',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    fontSize: 10,
-                  ),
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: Column(
+        children: [
+          Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: isLocked
+                  ? scheme.surfaceContainerHighest
+                  : scheme.primaryContainer,
+              border: isLocked
+                  ? Border.all(
+                      color: scheme.outlineVariant,
+                      width: 1.5,
+                    )
+                  : null,
             ),
+            alignment: Alignment.center,
+            child: isLocked
+                ? Icon(
+                    Icons.lock_rounded,
+                    size: 22,
+                    color: scheme.onSurfaceVariant,
+                  )
+                : Text(
+                    '#$rank',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: rank >= 100 ? 14 : 18,
+                      color: scheme.onPrimaryContainer,
+                    ),
+                  ),
           ),
-      ],
+          const SizedBox(height: 8),
+          Text(label, style: theme.textTheme.bodySmall),
+          if (isLocked)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                'Unavailable',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  fontSize: 10,
+                ),
+              ),
+            )
+          else if (onTap != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'View list',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.primary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 14,
+                    color: scheme.primary,
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+
+    if (onTap == null) return content;
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: content,
+      ),
     );
   }
 }

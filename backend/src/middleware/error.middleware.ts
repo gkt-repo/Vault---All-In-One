@@ -38,6 +38,19 @@ export function errorMiddleware(
     return;
   }
 
+  // ── Malformed JSON body (from express.json()) ─────────────────────────────
+  if (
+    err instanceof SyntaxError &&
+    ((err as { status?: number }).status === 400 ||
+      (err as { type?: string }).type === 'entity.parse.failed')
+  ) {
+    res.status(400).json({
+      success: false,
+      error: 'Invalid JSON payload.',
+    } satisfies ErrorResponse);
+    return;
+  }
+
   // ── Standard JS Error ─────────────────────────────────────────────────────
   if (err instanceof Error) {
     logger.error('Unhandled error', { message: err.message, stack: err.stack });

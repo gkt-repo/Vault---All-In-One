@@ -221,7 +221,7 @@ class AppDatabase {
   /// Tables from retired tools remain so upgrades and older backups preserve
   /// existing records, including references to encrypted media.
   static const List<String> _schemaV1 = [
-    // ---- Expense Tracker ----
+    // ---- Expense Tracker (retired; kept for upgrades & backups) ----
     '''CREATE TABLE wallet(
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,

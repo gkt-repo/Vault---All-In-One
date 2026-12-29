@@ -206,6 +206,66 @@ class ResultRanking {
   }
 }
 
+enum RankingListScope {
+  branch,
+  year;
+
+  String get apiValue => this == RankingListScope.branch ? 'branch' : 'year';
+}
+
+class RankingEntry {
+  final int rank;
+  final String rollNo;
+  final String name;
+  final String branch;
+  final String programme;
+  final int latestSemester;
+  final double cgpa;
+  final double sgpa;
+
+  const RankingEntry({
+    required this.rank,
+    required this.rollNo,
+    required this.name,
+    required this.branch,
+    required this.programme,
+    required this.latestSemester,
+    required this.cgpa,
+    required this.sgpa,
+  });
+
+  factory RankingEntry.fromJson(Map<String, dynamic> json) {
+    return RankingEntry(
+      rank: (json['rank'] as num?)?.toInt() ?? 0,
+      rollNo: json['rollNo'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      branch: json['branch'] as String? ?? '',
+      programme: json['programme'] as String? ?? '',
+      latestSemester: (json['latestSemester'] as num?)?.toInt() ?? 0,
+      cgpa: (json['cgpa'] as num?)?.toDouble() ?? 0.0,
+      sgpa: (json['sgpa'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}
+
+class RankingsListData {
+  final RankingListScope scope;
+  final String batch;
+  final String? branch;
+  final String? programme;
+  final int total;
+  final List<RankingEntry> entries;
+
+  const RankingsListData({
+    required this.scope,
+    required this.batch,
+    this.branch,
+    this.programme,
+    required this.total,
+    required this.entries,
+  });
+}
+
 class CachedStudentResult {
   final String rollNo;
   final String name;

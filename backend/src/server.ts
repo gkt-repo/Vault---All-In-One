@@ -25,6 +25,11 @@ async function bootstrap(): Promise<void> {
       port: env.PORT,
       env:  env.NODE_ENV,
     });
+    if (env.NODE_ENV === 'production' && !env.RESULT_API_KEY) {
+      logger.warn(
+        'RESULT_API_KEY is unset in production; result write/refresh routes are publicly writable. Set RESULT_API_KEY once app builds ship with BACKEND_API_KEY.',
+      );
+    }
   });
 
   // ── Graceful shutdown ───────────────────────────────────────────────────────

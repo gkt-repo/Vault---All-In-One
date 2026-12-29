@@ -125,13 +125,15 @@ void main() {
           'clipboard',
           'bill',
           'countdown',
+          'expense',
+          'password',
+          'home_renters',
         ]) {
           expect(FeatureRegistry.byId.containsKey(removed), isFalse);
         }
 
         for (final kept in [
           'borrow_lend',
-          'home_renters',
           'text_tools',
           'task_reminder',
         ]) {

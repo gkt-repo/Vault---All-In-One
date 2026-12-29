@@ -1,13 +1,13 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:reorderable_grid_view/reorderable_grid_view.dart'
     show ReorderableGridView;
 
 import '../../core/shortcuts/feature_shortcut_controller.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/vault/vault_session.dart';
+import '../../core/widgets/empty_state.dart';
 import '../../core/widgets/keep_alive_page.dart';
 import '../registry.dart';
 import 'home_order_provider.dart';
@@ -23,9 +23,8 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   String _query = '';
   bool _editing = false;
-  // Default to the Favourites tab (page 1) so it is the landing page.
-  final ValueNotifier<bool> _favoritesOnly = ValueNotifier(true);
-  final _pageController = PageController(initialPage: 1);
+  int _tabIndex = 0; // 0 = All, 1 = Pinned
+  final _pageController = PageController(initialPage: 0);
   final _searchController = TextEditingController();
   final _searchFocus = FocusNode();
   FeatureShortcutController? _shortcuts;
@@ -37,8 +36,6 @@ class _HomeScreenState extends State<HomeScreen> {
     _pageController.dispose();
     _searchController.dispose();
     _searchFocus.dispose();
-    _favoritesOnly.dispose();
-    _isScrolled.dispose();
     super.dispose();
   }
 
@@ -72,96 +69,268 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _goToPage(int page) {
-    _favoritesOnly.value = page == 1;
+    if (_tabIndex != page) {
+      setState(() => _tabIndex = page);
+    }
     if (_pageController.hasClients) {
       _pageController.animateToPage(
         page,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOutCubic,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
       );
     }
   }
 
-  final ValueNotifier<bool> _isScrolled = ValueNotifier(false);
-
   @override
   Widget build(BuildContext context) {
     final order = context.watch<HomeOrderProvider>();
+    final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
       body: SafeArea(
         child: GestureDetector(
           behavior: HitTestBehavior.translucent,
           onTap: () => FocusScope.of(context).unfocus(),
-          child: Stack(
+          child: Column(
             children: [
-              NotificationListener<ScrollNotification>(
-                onNotification: (scrollInfo) {
-                  if (scrollInfo.metrics.axis == Axis.vertical) {
-                    final isScrolled = scrollInfo.metrics.pixels > 0;
-                    if (_isScrolled.value != isScrolled) {
-                      _isScrolled.value = isScrolled;
-                    }
-                  }
-                  return false;
-                },
-                child: PageView(
-                  controller: _pageController,
-                  onPageChanged: (i) => _favoritesOnly.value = i == 1,
+              // Distinct surface header creates crisp separation over canvas.
+              Container(
+                decoration: BoxDecoration(
+                  color: scheme.surface,
+                  border: Border(
+                    bottom: BorderSide(color: scheme.outlineVariant),
+                  ),
+                ),
+                child: Column(
                   children: [
-                    KeepAlivePage(child: _page(context, order, favorites: false)),
-                    KeepAlivePage(child: _page(context, order, favorites: true)),
+                    _header(context),
+                    _searchBar(context),
+                    const SizedBox(height: 10),
+                    _sectionTabs(context, order.favoriteFeatures.length),
                   ],
                 ),
               ),
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: ValueListenableBuilder<bool>(
-                  valueListenable: _isScrolled,
-                  builder: (context, isScrolled, _) {
-                    return Container(
-                      constraints: const BoxConstraints(minHeight: 132),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.surface.withValues(
-                          alpha: 0.75,
-                        ),
-                        boxShadow: isScrolled
-                            ? [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.2),
-                                  blurRadius: 8,
-                                  offset: const Offset(0, 2),
-                                )
-                              ]
-                            : null,
-                      ),
-                      child: ClipRect(
-                        child: BackdropFilter(
-                          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _header(context),
-                              _searchBar(context),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  },
+              Expanded(
+                child: PageView(
+                  controller: _pageController,
+                  onPageChanged: (i) => setState(() => _tabIndex = i),
+                  children: [
+                    KeepAlivePage(
+                      child: _page(context, order, favorites: false),
+                    ),
+                    KeepAlivePage(
+                      child: _page(context, order, favorites: true),
+                    ),
+                  ],
                 ),
-              ),
-              Positioned(
-                bottom: 24,
-                left: 0,
-                right: 0,
-                child: _filterTabs(context),
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _header(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dateLabel = DateFormat('EEEE, d MMM').format(DateTime.now());
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 8, 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: scheme.primary,
+              borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
+            ),
+            child: Icon(
+              Icons.apps_rounded,
+              size: 18,
+              color: scheme.onPrimary,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'CampusVault',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.4,
+                    color: scheme.onSurface,
+                  ),
+                ),
+                Text(
+                  _editing ? 'Drag tiles to reorder' : dateLabel,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontSize: 12,
+                    color: _editing
+                        ? scheme.primary
+                        : scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: _editing ? 'Done' : 'Rearrange',
+            onPressed: () => setState(() => _editing = !_editing),
+            style: _editing
+                ? IconButton.styleFrom(
+                    backgroundColor: scheme.primaryContainer,
+                    foregroundColor: scheme.primary,
+                  )
+                : IconButton.styleFrom(
+                    foregroundColor: scheme.onSurfaceVariant,
+                  ),
+            icon: Icon(
+              _editing ? Icons.check : Icons.tune_outlined,
+              size: 21,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Settings',
+            onPressed: () => showSettingsSheet(context),
+            style: IconButton.styleFrom(
+              foregroundColor: scheme.onSurfaceVariant,
+            ),
+            icon: const Icon(Icons.settings_outlined, size: 21),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _searchBar(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: TextField(
+        controller: _searchController,
+        focusNode: _searchFocus,
+        textInputAction: TextInputAction.search,
+        onSubmitted: (_) => _searchFocus.unfocus(),
+        onChanged: (v) => setState(() => _query = v),
+        style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 15),
+        decoration: InputDecoration(
+          hintText: 'Search tools or categories',
+          fillColor: scheme.surfaceContainerLow,
+          prefixIcon: Icon(
+            Icons.search,
+            size: 20,
+            color: _query.isNotEmpty
+                ? scheme.primary
+                : scheme.onSurfaceVariant,
+          ),
+          suffixIcon: _query.isEmpty
+              ? null
+              : IconButton(
+                  icon: Icon(
+                    Icons.close,
+                    size: 18,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  onPressed: () {
+                    _searchController.clear();
+                    _searchFocus.unfocus();
+                    setState(() => _query = '');
+                  },
+                ),
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 11,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sectionTabs(BuildContext context, int pinnedCount) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    Widget tab({
+      required String label,
+      required int index,
+      int? count,
+    }) {
+      final selected = _tabIndex == index;
+      return InkWell(
+        onTap: () => _goToPage(index),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(4, 6, 4, 10),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: selected ? scheme.primary : Colors.transparent,
+                width: 2.5,
+              ),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  fontSize: 14,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                ),
+              ),
+              if (count != null && count > 0) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? scheme.primaryContainer
+                        : scheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    '$count',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: selected
+                          ? scheme.primary
+                          : scheme.onSurfaceVariant,
+                      fontFeatures: AppTheme.tabular,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(
+        children: [
+          tab(label: 'All', index: 0),
+          const SizedBox(width: 20),
+          tab(label: 'Pinned', index: 1, count: pinnedCount),
+        ],
       ),
     );
   }
@@ -174,41 +343,143 @@ class _HomeScreenState extends State<HomeScreen> {
     final base = favorites ? order.favoriteFeatures : order.visibleFeatures;
     final features = base.where((f) => f.matches(_query)).toList();
     final searching = _query.isNotEmpty;
-    // Reordering only makes sense over the full unfiltered list.
     final canReorder = _editing && !searching && !favorites;
 
     if (features.isEmpty) {
-      final emptyState = _EmptyState(
-        message: favorites && _query.isEmpty
-            ? 'No favourites yet'
-            : 'No tools match your search',
-        hint: favorites && _query.isEmpty
-            ? 'Tap the star on any tile to pin it here'
-            : 'Try a different keyword',
+      return EmptyState(
         icon: favorites && _query.isEmpty
-            ? Icons.star_outline_rounded
-            : Icons.search_off_rounded,
+            ? Icons.push_pin_outlined
+            : Icons.search_off_outlined,
+        title: favorites && _query.isEmpty
+            ? 'No pinned tools'
+            : 'No matching tools',
+        subtitle: favorites && _query.isEmpty
+            ? 'Pin frequently used tools for quick access.'
+            : 'Try a different keyword.',
+        action: favorites && _query.isEmpty
+            ? FilledButton.tonalIcon(
+                onPressed: () => _openAddFavouritePicker(context, order),
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('Pin a tool'),
+              )
+            : null,
       );
-      
-      if (favorites && _query.isEmpty) {
-        return Column(
-          children: [
-            Expanded(child: emptyState),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
-              child: _AddFavouriteButton(
-                onTap: () => _openAddFavouritePicker(context, order),
+    }
+    if (favorites) {
+      return _favoritesList(context, features, order);
+    }
+    if (canReorder) {
+      return _reorderGrid(context, features, order);
+    }
+    return _categorizedSections(context, features, order);
+  }
+
+  Widget _categorizedSections(
+    BuildContext context,
+    List<FeatureMeta> features,
+    HomeOrderProvider order,
+  ) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final width = MediaQuery.sizeOf(context).width;
+    final cols = width > 900 ? 4 : (width > 600 ? 3 : 2);
+    final groups = FeatureRegistry.groupByCategory(features);
+
+    return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+      children: [
+        for (var g = 0; g < groups.length; g++) ...[
+          if (g > 0) const SizedBox(height: 22),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10, left: 2, right: 2),
+            child: Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: groups[g].category.accentFor(isDark),
+                    borderRadius: BorderRadius.circular(2.5),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    groups[g].category.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: groups[g].category
+                        .accentFor(isDark)
+                        .withValues(alpha: isDark ? 0.18 : 0.11),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    '${groups[g].items.length}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: groups[g].category.accentFor(isDark),
+                      fontFeatures: AppTheme.tabular,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          for (var i = 0; i < groups[g].items.length; i += cols) ...[
+            if (i > 0) const SizedBox(height: 10),
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var c = 0; c < cols; c++) ...[
+                    if (c > 0) const SizedBox(width: 10),
+                    Expanded(
+                      child: i + c < groups[g].items.length
+                          ? _FeatureTile(
+                              key: ValueKey(groups[g].items[i + c].id),
+                              feature: groups[g].items[i + c],
+                              editing: _editing,
+                              favorite: order.isFavorite(
+                                groups[g].items[i + c].id,
+                              ),
+                              onHide: () => order.setHidden(
+                                groups[g].items[i + c].id,
+                                true,
+                              ),
+                              onToggleFavorite: () => order.toggleFavorite(
+                                groups[g].items[i + c].id,
+                              ),
+                              onLongPress: _editing
+                                  ? null
+                                  : () => setState(() => _editing = true),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
+                ],
               ),
             ),
           ],
-        );
-      }
-      
-      return emptyState;
-    }
-    return favorites
-        ? _favoritesList(context, features, order)
-        : _grid(context, features, order, canReorder);
+        ],
+      ],
+    );
   }
 
   Widget _favoritesList(
@@ -216,25 +487,48 @@ class _HomeScreenState extends State<HomeScreen> {
     List<FeatureMeta> features,
     HomeOrderProvider order,
   ) {
-    // +1 for the "Add" card at the bottom
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 132 + 8, 16, 96),
-      itemCount: features.length + 1,
-      separatorBuilder: (_, _) => const SizedBox(height: 10),
-      itemBuilder: (context, i) {
-        if (i == features.length) {
-          // "+ Add to Favourites" card
-          return _AddFavouriteButton(
-            onTap: () => _openAddFavouritePicker(context, order),
-          );
-        }
-        return _FavoriteCard(
-          key: ValueKey(features[i].id),
-          feature: features[i],
-          editing: _editing,
-          onToggleFavorite: () => order.toggleFavorite(features[i].id),
-        );
-      },
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final scheme = Theme.of(context).colorScheme;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            color: scheme.surface,
+            borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
+            border: Border.all(color: scheme.outlineVariant),
+            boxShadow: AppTheme.cardShadow(isDark),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              for (var i = 0; i < features.length; i++) ...[
+                if (i > 0)
+                  Divider(
+                    height: 1,
+                    indent: 62,
+                    color: scheme.outlineVariant,
+                  ),
+                _FavoriteRow(
+                  key: ValueKey(features[i].id),
+                  feature: features[i],
+                  editing: _editing,
+                  onToggleFavorite: () => order.toggleFavorite(features[i].id),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => _openAddFavouritePicker(context, order),
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('Pin another tool'),
+          ),
+        ),
+      ],
     );
   }
 
@@ -247,355 +541,38 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _filterTabs(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    return Center(
-      child: Container(
-        width: 100,
-        height: 38,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.3), width: 1),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.3 : 0.08),
-              blurRadius: 16,
-              offset: const Offset(0, 6),
-            ),
-          ],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(999),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-            child: Container(
-              color: scheme.surface.withValues(alpha: 0.75),
-              child: ValueListenableBuilder<bool>(
-                valueListenable: _favoritesOnly,
-                builder: (context, favoritesOnly, _) {
-                  return Stack(
-                    children: [
-                      // Sliding background
-                      AnimatedAlign(
-                        duration: const Duration(milliseconds: 250),
-                        curve: Curves.easeOutCubic,
-                        alignment: favoritesOnly ? Alignment.centerRight : Alignment.centerLeft,
-                        child: Container(
-                          width: 44, // (100 - 6) / 2 approx
-                          margin: const EdgeInsets.all(3),
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [
-                                scheme.primary,
-                                Color.lerp(scheme.primary, scheme.tertiary, 0.45)!,
-                              ],
-                            ),
-                            borderRadius: BorderRadius.circular(999),
-                            boxShadow: [
-                              BoxShadow(
-                                color: scheme.primary.withValues(alpha: 0.32),
-                                blurRadius: 8,
-                                spreadRadius: -1,
-                                offset: const Offset(0, 2),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      // Foreground icons
-                      Row(
-                        children: [
-                          Expanded(
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () => _goToPage(0),
-                              child: Center(
-                                child: Icon(
-                                  Icons.grid_view_rounded,
-                                  size: 18,
-                                  color: !favoritesOnly ? scheme.onPrimary : scheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () => _goToPage(1),
-                              child: Center(
-                                child: Icon(
-                                  Icons.star_rounded,
-                                  size: 18,
-                                  color: favoritesOnly ? scheme.onPrimary : scheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _header(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-
-    Widget roundIcon({
-      required IconData icon,
-      required String tooltip,
-      required VoidCallback onTap,
-      bool active = false,
-    }) {
-      return Tooltip(
-        message: tooltip,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          decoration: BoxDecoration(
-            color: active ? scheme.primary : scheme.surface,
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: active ? Colors.transparent : scheme.outlineVariant,
-              width: 1.0,
-            ),
-            boxShadow: active
-                ? [
-                    BoxShadow(
-                      color: scheme.primary.withValues(alpha: 0.30),
-                      blurRadius: 12,
-                      offset: const Offset(0, 3),
-                    ),
-                  ]
-                : [
-                    BoxShadow(
-                      color: Colors.black.withValues(
-                        alpha: isDark ? 0.25 : 0.06,
-                      ),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-          ),
-          child: Material(
-            color: Colors.transparent,
-            shape: const CircleBorder(),
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: onTap,
-              child: Padding(
-                padding: const EdgeInsets.all(11),
-                child: Icon(
-                  icon,
-                  size: 20,
-                  color: active ? scheme.onPrimary : scheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 16, 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ShaderMask(
-                  shaderCallback: (bounds) => LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      scheme.primary,
-                      Color.lerp(scheme.primary, scheme.tertiary, 0.5)!,
-                    ],
-                  ).createShader(bounds),
-                  child: Text(
-                    'CampusVault',
-                    style: theme.textTheme.headlineMedium?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
-                      letterSpacing: -0.8,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 1),
-                Text(
-                  _editing
-                      ? 'Drag tiles to rearrange'
-                      : '${FeatureRegistry.all.length} tools · All in one place',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant.withValues(alpha: 0.75),
-                    letterSpacing: 0.1,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          roundIcon(
-            icon: _editing ? Icons.check_rounded : Icons.tune_rounded,
-            tooltip: _editing ? 'Done' : 'Rearrange',
-            active: _editing,
-            onTap: () => setState(() => _editing = !_editing),
-          ),
-          const SizedBox(width: 8),
-          roundIcon(
-            icon: Icons.settings_rounded,
-            tooltip: 'Settings',
-            onTap: () => showSettingsSheet(context),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _searchBar(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          boxShadow: [
-            BoxShadow(
-              color: isDark
-                  ? Colors.black.withValues(alpha: 0.4)
-                  : scheme.primary.withValues(alpha: 0.06),
-              blurRadius: 16,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: TextField(
-          controller: _searchController,
-          focusNode: _searchFocus,
-          textInputAction: TextInputAction.search,
-          onSubmitted: (_) => _searchFocus.unfocus(),
-          onChanged: (v) => setState(() => _query = v),
-          style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w400),
-          decoration: InputDecoration(
-            hintText: 'Search tools…',
-            hintStyle: GoogleFonts.inter(
-              color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
-              fontSize: 15,
-            ),
-            prefixIcon: Icon(
-              Icons.search_rounded,
-              color: _query.isNotEmpty
-                  ? scheme.primary
-                  : scheme.onSurfaceVariant.withValues(alpha: 0.55),
-              size: 21,
-            ),
-            suffixIcon: _query.isEmpty
-                ? null
-                : IconButton(
-                    icon: Icon(
-                      Icons.close_rounded,
-                      size: 18,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                    onPressed: () {
-                      _searchController.clear();
-                      _searchFocus.unfocus();
-                      setState(() => _query = '');
-                    },
-                  ),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 18,
-              vertical: 14,
-            ),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(18),
-              borderSide: BorderSide.none,
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(18),
-              borderSide: BorderSide(
-                color: scheme.outlineVariant,
-                width: 1.0,
-              ),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(18),
-              borderSide: BorderSide(color: scheme.primary, width: 1.6),
-            ),
-            fillColor: isDark
-                ? Colors.white.withValues(alpha: 0.05)
-                : scheme.surface,
-            filled: true,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _grid(
+  Widget _reorderGrid(
     BuildContext context,
     List<FeatureMeta> features,
     HomeOrderProvider order,
-    bool canReorder,
   ) {
     final width = MediaQuery.sizeOf(context).width;
     final cols = width > 900 ? 4 : (width > 600 ? 3 : 2);
-    const padding = EdgeInsets.fromLTRB(16, 132 + 8, 16, 96);
-
-    Widget tile(FeatureMeta f) => _FeatureTile(
-      key: ValueKey(f.id),
-      feature: f,
-      editing: _editing,
-      favorite: order.isFavorite(f.id),
-      onHide: () => order.setHidden(f.id, true),
-      onToggleFavorite: () => order.toggleFavorite(f.id),
-      onLongPress: _editing ? null : () => setState(() => _editing = true),
-    );
-
-    // Reordering only applies to the full, unfiltered, non-search list.
-    if (!canReorder) {
-      return GridView.builder(
-        padding: padding,
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: cols,
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
-          childAspectRatio: 3.2,
-        ),
-        itemCount: features.length,
-        itemBuilder: (context, i) => tile(features[i]),
-      );
-    }
+    final textExtra =
+        (MediaQuery.textScalerOf(context).scale(14) - 14).clamp(0.0, 28.0);
 
     return ReorderableGridView.builder(
-      padding: padding,
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: cols,
         mainAxisSpacing: 10,
         crossAxisSpacing: 10,
-        childAspectRatio: 3.2,
+        mainAxisExtent: 104.0 + textExtra,
       ),
       itemCount: features.length,
       onReorder: order.reorder,
-      itemBuilder: (context, i) => tile(features[i]),
+      itemBuilder: (context, i) {
+        final f = features[i];
+        return _FeatureTile(
+          key: ValueKey(f.id),
+          feature: f,
+          editing: true,
+          favorite: order.isFavorite(f.id),
+          onHide: () => order.setHidden(f.id, true),
+          onToggleFavorite: () => order.toggleFavorite(f.id),
+          onLongPress: null,
+        );
+      },
     );
   }
 }
@@ -628,6 +605,35 @@ Future<void> _requestFeatureShortcut(
   );
 }
 
+// ─── Shared flat rounded-square icon badge ───────────────────────────────────
+
+class _ToolIconBadge extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final double size;
+  final double iconSize;
+
+  const _ToolIconBadge({
+    required this.icon,
+    required this.color,
+    this.size = 36,
+    this.iconSize = 19,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Icon(icon, color: Colors.white, size: iconSize),
+    );
+  }
+}
+
 // ─── Feature Tile (grid) ─────────────────────────────────────────────────────
 
 class _FeatureTile extends StatelessWidget {
@@ -650,113 +656,80 @@ class _FeatureTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final color = feature.color;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
+    return Container(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: color.withValues(alpha: isDark ? 0.22 : 0.16),
-          width: 1.0,
-        ),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            color.withValues(alpha: isDark ? 0.22 : 0.13),
-            color.withValues(alpha: isDark ? 0.07 : 0.04),
-          ],
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: color.withValues(alpha: isDark ? 0.12 : 0.10),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-          if (!isDark)
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.04),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
-            ),
-        ],
+        borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
+        boxShadow: AppTheme.cardShadow(isDark),
       ),
       child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(999),
+        color: scheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
+          side: BorderSide(
+            color: editing
+                ? scheme.primary.withValues(alpha: 0.45)
+                : scheme.outlineVariant,
+            width: 1,
+          ),
+        ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: editing ? null : () => _openFeature(context, feature),
           onLongPress: onLongPress,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 6, 12, 6),
-            child: Row(
+            padding: const EdgeInsets.fromLTRB(12, 12, 10, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                // Icon badge — circle shape
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        Color.lerp(color, Colors.white, 0.15)!,
-                        color,
-                        Color.lerp(color, Colors.black, 0.20)!,
-                      ],
-                      stops: const [0.0, 0.5, 1.0],
+                Row(
+                  children: [
+                    _ToolIconBadge(
+                      icon: feature.icon,
+                      color: feature.color,
+                      size: editing ? 30 : 36,
+                      iconSize: editing ? 16 : 19,
                     ),
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: color.withValues(alpha: 0.45),
-                        blurRadius: 10,
-                        offset: const Offset(0, 3),
+                    const Spacer(),
+                    if (feature.badge != null && !editing) feature.badge!(),
+                    if (editing) ...[
+                      _EditIconButton(
+                        icon: favorite
+                            ? Icons.push_pin
+                            : Icons.push_pin_outlined,
+                        color: favorite
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                        onTap: onToggleFavorite,
+                      ),
+                      _EditIconButton(
+                        icon: Icons.add_to_home_screen_outlined,
+                        color: scheme.onSurfaceVariant,
+                        onTap: () => _requestFeatureShortcut(context, feature),
+                      ),
+                      _EditIconButton(
+                        icon: Icons.visibility_off_outlined,
+                        color: scheme.onSurfaceVariant,
+                        onTap: onHide,
                       ),
                     ],
-                  ),
-                  child: Icon(feature.icon, color: Colors.white, size: 18),
+                  ],
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    feature.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.inter(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13,
-                      height: 1.15,
-                      letterSpacing: -0.1,
-                      color: Theme.of(context).colorScheme.onSurface,
-                    ),
+                const SizedBox(height: 12),
+                Text(
+                  feature.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurface,
                   ),
                 ),
-                if (feature.badge != null && !editing) feature.badge!(),
-                if (editing) ...[
-                  _EditIconButton(
-                    icon: favorite
-                        ? Icons.star_rounded
-                        : Icons.star_border_rounded,
-                    color: favorite
-                        ? const Color(0xFFF5A623)
-                        : scheme.onSurfaceVariant,
-                    onTap: onToggleFavorite,
-                  ),
-                  _EditIconButton(
-                    icon: Icons.add_to_home_screen_rounded,
-                    color: scheme.onSurfaceVariant,
-                    onTap: () => _requestFeatureShortcut(context, feature),
-                  ),
-                  _EditIconButton(
-                    icon: Icons.visibility_off_rounded,
-                    color: scheme.onSurfaceVariant,
-                    onTap: onHide,
-                  ),
-                ],
               ],
             ),
           ),
@@ -779,26 +752,24 @@ class _EditIconButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return InkWell(
-      customBorder: const CircleBorder(),
+      borderRadius: BorderRadius.circular(6),
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.all(5),
+        padding: const EdgeInsets.all(3),
         child: Icon(icon, size: 17, color: color),
       ),
     );
   }
 }
 
-// ─── Favourite Card (list) ────────────────────────────────────────────────────
+// ─── Pinned Row (list) ───────────────────────────────────────────────────────
 
-/// Full-width, larger card used in the Favourites section — a roomier, more
-/// prominent counterpart to the compact grid tiles.
-class _FavoriteCard extends StatelessWidget {
+class _FavoriteRow extends StatelessWidget {
   final FeatureMeta feature;
   final bool editing;
   final VoidCallback onToggleFavorite;
 
-  const _FavoriteCard({
+  const _FavoriteRow({
     super.key,
     required this.feature,
     required this.editing,
@@ -807,257 +778,78 @@ class _FavoriteCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final color = feature.color;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(999),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            color.withValues(alpha: isDark ? 0.20 : 0.13),
-            color.withValues(alpha: isDark ? 0.06 : 0.03),
-          ],
-        ),
-        border: Border.all(
-          color: color.withValues(alpha: isDark ? 0.22 : 0.14),
-          width: 1.0,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: color.withValues(alpha: isDark ? 0.14 : 0.12),
-            blurRadius: 20,
-            offset: const Offset(0, 6),
-          ),
-          if (!isDark)
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.04),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
+    return InkWell(
+      onTap: editing ? null : () => _openFeature(context, feature),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            _ToolIconBadge(
+              icon: feature.icon,
+              color: feature.color,
+              size: 36,
+              iconSize: 19,
             ),
-        ],
-      ),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(999),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(999),
-          onTap: editing ? null : () => _openFeature(context, feature),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Row(
-              children: [
-                // Icon badge
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        Color.lerp(color, Colors.white, 0.18)!,
-                        color,
-                        Color.lerp(color, Colors.black, 0.20)!,
-                      ],
-                      stops: const [0.0, 0.5, 1.0],
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    feature.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 15,
                     ),
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: color.withValues(alpha: 0.42),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
                   ),
-                  child: Icon(feature.icon, color: Colors.white, size: 22),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  const SizedBox(height: 1),
+                  Text(
+                    '${feature.category.label} · ${feature.subtitle}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (!editing && feature.badge != null) feature.badge!(),
+            const SizedBox(width: 6),
+            editing
+                ? Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        feature.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.inter(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 15.5,
-                          letterSpacing: -0.3,
-                          color: scheme.onSurface,
-                        ),
+                      IconButton(
+                        tooltip: 'Add shortcut',
+                        iconSize: 19,
+                        onPressed: () =>
+                            _requestFeatureShortcut(context, feature),
+                        icon: const Icon(Icons.add_to_home_screen_outlined),
                       ),
-                      const SizedBox(height: 3),
-                      Text(
-                        feature.subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.inter(
-                          fontSize: 12.5,
-                          color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
-                          height: 1.3,
+                      IconButton(
+                        tooltip: 'Unpin',
+                        iconSize: 19,
+                        onPressed: onToggleFavorite,
+                        icon: Icon(
+                          Icons.push_pin,
+                          color: feature.category.accentFor(isDark),
                         ),
                       ),
                     ],
+                  )
+                : Icon(
+                    Icons.chevron_right,
+                    color: scheme.onSurfaceVariant.withValues(alpha: 0.65),
+                    size: 19,
                   ),
-                ),
-                if (!editing && feature.badge != null) feature.badge!(),
-                const SizedBox(width: 8),
-                editing
-                    ? Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: 'Add shortcut',
-                            iconSize: 20,
-                            onPressed: () =>
-                                _requestFeatureShortcut(context, feature),
-                            icon: const Icon(Icons.add_to_home_screen_rounded),
-                          ),
-                          IconButton(
-                            tooltip: 'Remove favourite',
-                            iconSize: 20,
-                            onPressed: onToggleFavorite,
-                            icon: const Icon(
-                              Icons.star_rounded,
-                              color: Color(0xFFF5A623),
-                            ),
-                          ),
-                        ],
-                      )
-                    : Icon(
-                        Icons.chevron_right_rounded,
-                        color: scheme.onSurfaceVariant.withValues(alpha: 0.5),
-                        size: 22,
-                      ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// ─── Add Favourite button ─────────────────────────────────────────────────────
-
-/// An outlined card shown at the bottom of the Favourites list.
-class _AddFavouriteButton extends StatelessWidget {
-  const _AddFavouriteButton({required this.onTap});
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(999),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(999),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-              color: scheme.primary.withValues(alpha: isDark ? 0.30 : 0.25),
-              width: 1.5,
-            ),
-            color: scheme.primary.withValues(alpha: isDark ? 0.05 : 0.03),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: scheme.primary.withValues(alpha: 0.12),
-                ),
-                child: Icon(
-                  Icons.add_rounded,
-                  size: 18,
-                  color: scheme.primary,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Text(
-                'Add to Favourites',
-                style: GoogleFonts.inter(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14.5,
-                  color: scheme.primary,
-                  letterSpacing: -0.1,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// ─── Empty State ──────────────────────────────────────────────────────────────
-
-class _EmptyState extends StatelessWidget {
-  final String message;
-  final String hint;
-  final IconData icon;
-  const _EmptyState({
-    required this.message,
-    required this.hint,
-    required this.icon,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: scheme.primary.withValues(alpha: 0.08),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                icon,
-                size: 36,
-                color: scheme.primary.withValues(alpha: 0.6),
-              ),
-            ),
-            const SizedBox(height: 20),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: GoogleFonts.inter(
-                fontWeight: FontWeight.w700,
-                fontSize: 16,
-                color: scheme.onSurface,
-                letterSpacing: -0.2,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              hint,
-              textAlign: TextAlign.center,
-              style: GoogleFonts.inter(
-                fontSize: 13.5,
-                color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
-                height: 1.4,
-              ),
-            ),
           ],
         ),
       ),
@@ -1065,11 +857,8 @@ class _EmptyState extends StatelessWidget {
   }
 }
 
-// ─── Add Favourite Sheet ──────────────────────────────────────────────────────
+// ─── Pin Tools Sheet ─────────────────────────────────────────────────────────
 
-/// Bottom sheet that lets the user browse and pick features to add to
-/// favourites. Tapping a feature immediately toggles its favourite state;
-/// the sheet stays open so multiple features can be added in one flow.
 class _AddFavouriteSheet extends StatefulWidget {
   const _AddFavouriteSheet({required this.order});
   final HomeOrderProvider order;
@@ -1092,18 +881,20 @@ class _AddFavouriteSheetState extends State<_AddFavouriteSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
     final order = context.watch<HomeOrderProvider>();
 
-    // All visible features, filtered by search, not already favourite.
     final allFeatures = order.visibleFeatures
         .where((f) => f.matches(_query))
         .toList();
 
-    final nonFavs = allFeatures.where((f) => !order.isFavorite(f.id)).toList();
+    final nonFavGroups = FeatureRegistry.groupByCategory(
+      allFeatures.where((f) => !order.isFavorite(f.id)).toList(),
+    );
     final favs = allFeatures.where((f) => order.isFavorite(f.id)).toList();
 
     return DraggableScrollableSheet(
-      initialChildSize: 0.70,
+      initialChildSize: 0.72,
       minChildSize: 0.40,
       maxChildSize: 0.92,
       expand: false,
@@ -1111,33 +902,27 @@ class _AddFavouriteSheetState extends State<_AddFavouriteSheet> {
         return Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Add to Favourites',
-                    style: theme.textTheme.titleLarge,
-                  ),
+                  Text('Pin tools', style: theme.textTheme.titleLarge),
                   const SizedBox(height: 12),
                   TextField(
                     controller: _searchCtrl,
                     onChanged: (v) => setState(() => _query = v),
-                    style: GoogleFonts.inter(fontSize: 15),
                     decoration: InputDecoration(
-                      hintText: 'Search features…',
-                      hintStyle: GoogleFonts.inter(
-                        color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
-                      ),
+                      hintText: 'Search tools',
+                      fillColor: scheme.surfaceContainerLow,
                       prefixIcon: Icon(
-                        Icons.search_rounded,
-                        color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
-                        size: 21,
+                        Icons.search,
+                        color: scheme.onSurfaceVariant,
+                        size: 20,
                       ),
                       suffixIcon: _query.isEmpty
                           ? null
                           : IconButton(
-                              icon: const Icon(Icons.close_rounded, size: 18),
+                              icon: const Icon(Icons.close, size: 18),
                               onPressed: () {
                                 _searchCtrl.clear();
                                 setState(() => _query = '');
@@ -1149,14 +934,14 @@ class _AddFavouriteSheetState extends State<_AddFavouriteSheet> {
                 ],
               ),
             ),
-            if (nonFavs.isEmpty && favs.isEmpty)
+            Divider(height: 1, color: scheme.outlineVariant),
+            if (nonFavGroups.isEmpty && favs.isEmpty)
               Expanded(
                 child: Center(
                   child: Text(
-                    'No matching features',
-                    style: GoogleFonts.inter(
+                    'No matching tools',
+                    style: theme.textTheme.bodyMedium?.copyWith(
                       color: scheme.onSurfaceVariant,
-                      fontSize: 15,
                     ),
                   ),
                 ),
@@ -1165,28 +950,32 @@ class _AddFavouriteSheetState extends State<_AddFavouriteSheet> {
               Expanded(
                 child: ListView(
                   controller: scrollCtrl,
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
                   children: [
-                    if (nonFavs.isNotEmpty) ...[
-                      _sectionLabel('Add to favourites', scheme),
-                      const SizedBox(height: 8),
-                      for (final f in nonFavs)
-                        _FeaturePickerTile(
-                          feature: f,
-                          isFavourite: false,
-                          onTap: () => order.toggleFavorite(f.id),
-                        ),
+                    for (var g = 0; g < nonFavGroups.length; g++) ...[
+                      if (g > 0) const SizedBox(height: 14),
+                      _sectionLabel(
+                        nonFavGroups[g].category.label,
+                        theme,
+                        dotColor: nonFavGroups[g].category.accentFor(isDark),
+                      ),
+                      const SizedBox(height: 6),
+                      _groupCard(
+                        scheme,
+                        nonFavGroups[g].items,
+                        order,
+                        pinned: false,
+                      ),
                     ],
                     if (favs.isNotEmpty) ...[
-                      if (nonFavs.isNotEmpty) const SizedBox(height: 16),
-                      _sectionLabel('Already in favourites', scheme),
-                      const SizedBox(height: 8),
-                      for (final f in favs)
-                        _FeaturePickerTile(
-                          feature: f,
-                          isFavourite: true,
-                          onTap: () => order.toggleFavorite(f.id),
-                        ),
+                      if (nonFavGroups.isNotEmpty) const SizedBox(height: 18),
+                      _sectionLabel(
+                        'Pinned',
+                        theme,
+                        dotColor: scheme.primary,
+                      ),
+                      const SizedBox(height: 6),
+                      _groupCard(scheme, favs, order, pinned: true),
                     ],
                   ],
                 ),
@@ -1197,25 +986,70 @@ class _AddFavouriteSheetState extends State<_AddFavouriteSheet> {
     );
   }
 
-  Widget _sectionLabel(String label, ColorScheme scheme) {
+  Widget _groupCard(
+    ColorScheme scheme,
+    List<FeatureMeta> items,
+    HomeOrderProvider order, {
+    required bool pinned,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0)
+              Divider(height: 1, indent: 60, color: scheme.outlineVariant),
+            _FeaturePickerTile(
+              feature: items[i],
+              isFavourite: pinned,
+              onTap: () => order.toggleFavorite(items[i].id),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionLabel(
+    String label,
+    ThemeData theme, {
+    required Color dotColor,
+  }) {
     return Padding(
-      padding: const EdgeInsets.only(left: 4, bottom: 2),
-      child: Text(
-        label.toUpperCase(),
-        style: GoogleFonts.inter(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
-          letterSpacing: 0.8,
-        ),
+      padding: const EdgeInsets.only(left: 4),
+      child: Row(
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              color: dotColor,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(width: 7),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: theme.colorScheme.onSurface,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-// ─── Feature Picker Tile ──────────────────────────────────────────────────────
-
-/// A single row in the feature picker sheet.
 class _FeaturePickerTile extends StatelessWidget {
   const _FeaturePickerTile({
     required this.feature,
@@ -1229,86 +1063,52 @@ class _FeaturePickerTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final color = feature.color;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(999),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      Color.lerp(color, Colors.white, 0.15)!,
-                      color,
-                      Color.lerp(color, Colors.black, 0.18)!,
-                    ],
-                    stops: const [0.0, 0.5, 1.0],
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          children: [
+            _ToolIconBadge(
+              icon: feature.icon,
+              color: feature.color,
+              size: 32,
+              iconSize: 17,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    feature.title,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurface,
+                    ),
                   ),
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: color.withValues(alpha: 0.30),
-                      blurRadius: 6,
-                      offset: const Offset(0, 3),
-                    ),
-                  ],
-                ),
-                child: Icon(feature.icon, color: Colors.white, size: 19),
+                  Text(
+                    feature.subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
               ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      feature.title,
-                      style: GoogleFonts.inter(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14,
-                        letterSpacing: -0.1,
-                      ),
-                    ),
-                    Text(
-                      feature.subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.inter(
-                        fontSize: 12,
-                        color: scheme.onSurfaceVariant,
-                        height: 1.3,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 200),
-                child: isFavourite
-                    ? const Icon(
-                        Icons.star_rounded,
-                        key: ValueKey('fav'),
-                        color: Color(0xFFF5A623),
-                        size: 22,
-                      )
-                    : Icon(
-                        Icons.star_border_rounded,
-                        key: const ValueKey('unfav'),
-                        color: scheme.onSurfaceVariant.withValues(alpha: 0.5),
-                        size: 22,
-                      ),
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 8),
+            Icon(
+              isFavourite ? Icons.push_pin : Icons.push_pin_outlined,
+              color: isFavourite
+                  ? scheme.primary
+                  : scheme.onSurfaceVariant.withValues(alpha: 0.65),
+              size: 19,
+            ),
+          ],
         ),
       ),
     );

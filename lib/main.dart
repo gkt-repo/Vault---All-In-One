@@ -16,6 +16,7 @@ import 'core/shortcuts/feature_shortcut_controller.dart';
 import 'core/theme/app_theme.dart';
 import 'core/vault/vault_manager.dart';
 import 'core/vault/vault_session.dart';
+import 'features/college/nith_batch_prefetcher.dart';
 import 'features/home/home_order_provider.dart';
 import 'features/home/home_screen.dart';
 
@@ -23,6 +24,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await _applyHighRefreshRate();
   final prefs = await SharedPreferences.getInstance();
+  NithBatchPrefetcher.configurePersistence(prefs);
   final settings = SettingsProvider(prefs);
   final session = VaultSession();
   final vaultManager = VaultManager(session);
@@ -48,7 +50,7 @@ Future<void> main() async {
   } else {
     unawaited(
       NotificationService.instance.init(),
-    ); // still init for task, rent, and borrow/lend reminders
+    ); // still init for task and borrow/lend reminders
   }
   runApp(
     AllInOneApp(
@@ -61,6 +63,7 @@ Future<void> main() async {
   unawaited(CloudBackupService.restoreSignIn());
   unawaited(AutoBackupManager.configure(settings));
   unawaited(settings.initializeScreenshotProtection());
+  unawaited(NithBatchPrefetcher.resumePersistedQueue());
 }
 
 /// Forces the display to its highest available refresh rate (e.g. 120 Hz) on

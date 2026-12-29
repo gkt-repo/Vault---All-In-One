@@ -2,6 +2,8 @@
  * Results Router — Express routes for the results module.
  *
  * Endpoints:
+ *   GET  /api/results/cached-rolls     — Bulk cache-index lookup by prefix
+ *   GET  /api/results/rankings         — Ranked leaderboard by branch or year
  *   GET  /api/results/:rollNo          — Cache check (cached? return data; else NITH signal)
  *   POST /api/results/cache            — Flutter submits parsed result for storage
  *   POST /api/results/:rollNo/refresh  — Force-clear cache for a roll number
@@ -16,9 +18,57 @@ import {
   generalLimiter,
   refreshLimiter,
 } from '../../middleware/rateLimit.middleware';
-import { cacheResultSchema, rollNoParamSchema } from './result.dto';
+import {
+  cachedRollsQuerySchema,
+  cacheResultSchema,
+  rankingsQuerySchema,
+  rollNoParamSchema,
+} from './result.dto';
 
 export const resultRouter = Router();
+
+// ─── GET /api/results/cached-rolls ────────────────────────────────────────────
+/**
+ * Bulk cache-index endpoint.
+ *
+ * Returns all cached roll numbers matching `prefix` with serial > `after`,
+ * allowing clients to skip cached rolls in a single request instead of calling
+ * GET /api/results/:rollNo once per roll number.
+ *
+ * Must be registered BEFORE `/:rollNo` so Express doesn't capture it as a param.
+ */
+resultRouter.get(
+  '/cached-rolls',
+  generalLimiter,
+  validate(cachedRollsQuerySchema, 'query'),
+  async (req: Request, res: Response): Promise<void> => {
+    const { prefix, after, freshDays } =
+      req.query as unknown as import('./result.dto').CachedRollsQuery;
+    const result = await resultService.getCachedRolls(prefix, after, freshDays);
+    res.json(result);
+  },
+);
+
+// ─── GET /api/results/rankings ────────────────────────────────────────────────
+/**
+ * Cohort rankings endpoint.
+ *
+ * Returns all cached students ranked by CGPA descending for either:
+ *   • scope=branch (requires batch, branch, programme)
+ *   • scope=year   (requires batch)
+ *
+ * Must be registered BEFORE `/:rollNo` so Express doesn't capture it as a param.
+ */
+resultRouter.get(
+  '/rankings',
+  generalLimiter,
+  validate(rankingsQuerySchema, 'query'),
+  async (req: Request, res: Response): Promise<void> => {
+    const query = req.query as unknown as import('./result.dto').RankingsQuery;
+    const result = await resultService.getRankings(query);
+    res.json(result);
+  },
+);
 
 // ─── GET /api/results/:rollNo ─────────────────────────────────────────────────
 /**

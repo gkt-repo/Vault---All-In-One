@@ -3,7 +3,28 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'college_models.dart';
 
-enum CacheSubmitStatus { saved, rateLimited, unauthorized, error }
+enum CacheSubmitStatus { saved, rateLimited, unauthorized, rejected, error }
+
+enum CachedRollsLookupStatus { ok, rateLimited, unsupported, error }
+
+enum RankingsLookupStatus { ok, rateLimited, unsupported, error }
+
+class RankingsLookupResult {
+  final RankingsLookupStatus status;
+  final RankingsListData? data;
+
+  const RankingsLookupResult({required this.status, this.data});
+}
+
+class CachedRollsLookupResult {
+  final CachedRollsLookupStatus status;
+  final Set<String> cachedRolls;
+
+  const CachedRollsLookupResult({
+    required this.status,
+    this.cachedRolls = const {},
+  });
+}
 
 class ResultApiService {
   // Production backend URL deployed on Oracle Cloud Infrastructure (OCI)
@@ -23,11 +44,23 @@ class ResultApiService {
   testCheckCacheOverride;
 
   @visibleForTesting
+  static Future<CachedRollsLookupResult> Function(String prefix, int after)?
+  testFetchCachedRollsOverride;
+
+  @visibleForTesting
   static Future<bool> Function(Map<String, dynamic> parsedResult)?
   testSubmitToCacheOverride;
 
   @visibleForTesting
   static Future<void> Function(String rollNo)? testRefreshResultOverride;
+
+  @visibleForTesting
+  static Future<RankingsLookupResult> Function({
+    required RankingListScope scope,
+    required String batch,
+    String? branch,
+    String? programme,
+  })? testFetchRankingsOverride;
 
   /// Checks the cache for a given roll number.
   /// Returns a ResultApiResponse. If the network request fails, returns
@@ -64,6 +97,72 @@ class ResultApiService {
     return const ResultApiResponse(cached: false, source: 'ERROR');
   }
 
+  /// Fetches all cached roll numbers matching [prefix] with serial > [after]
+  /// in a single request to avoid one GET per candidate roll number.
+  /// When [freshDays] is provided, only records updated within that window
+  /// are treated as cached so stale semester rows get refreshed.
+  static Future<CachedRollsLookupResult> fetchCachedRolls({
+    required String prefix,
+    required int after,
+    int? freshDays,
+  }) async {
+    if (testFetchCachedRollsOverride != null) {
+      return testFetchCachedRollsOverride!(prefix, after);
+    }
+    if (testCheckCacheOverride != null) {
+      // Existing unit tests override checkCache without mocking bulk lookup.
+      return const CachedRollsLookupResult(
+        status: CachedRollsLookupStatus.unsupported,
+      );
+    }
+    try {
+      final queryParams = <String, String>{
+        'prefix': prefix,
+        'after': after.toString(),
+        if (freshDays != null && freshDays > 0)
+          'freshDays': freshDays.toString(),
+      };
+      final uri = Uri.parse('$_baseUrl/cached-rolls').replace(
+        queryParameters: queryParams,
+      );
+      final response = await http
+          .get(uri)
+          .timeout(const Duration(seconds: 5));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final rawRolls = data['cachedRolls'] as List<dynamic>? ?? const [];
+        return CachedRollsLookupResult(
+          status: CachedRollsLookupStatus.ok,
+          cachedRolls: rawRolls
+              .whereType<String>()
+              .map((r) => r.trim().toUpperCase())
+              .toSet(),
+        );
+      }
+      if (response.statusCode == 429) {
+        return const CachedRollsLookupResult(
+          status: CachedRollsLookupStatus.rateLimited,
+        );
+      }
+      if (response.statusCode == 400 || response.statusCode == 404) {
+        return const CachedRollsLookupResult(
+          status: CachedRollsLookupStatus.unsupported,
+        );
+      }
+      if (kDebugMode) {
+        debugPrint(
+          'ResultApiService.fetchCachedRolls HTTP ${response.statusCode} '
+          'for $prefix (after=$after)',
+        );
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('ResultApiService.fetchCachedRolls error: $e');
+      }
+    }
+    return const CachedRollsLookupResult(status: CachedRollsLookupStatus.error);
+  }
+
   /// Submits parsed result data to the backend cache with failure status detail.
   static Future<CacheSubmitStatus> submitToCacheDetailed(
     Map<String, dynamic> parsedResult,
@@ -89,6 +188,14 @@ class ResultApiService {
       if (response.statusCode == 401 || response.statusCode == 403) {
         return CacheSubmitStatus.unauthorized;
       }
+      if (response.statusCode == 400 || response.statusCode == 422) {
+        if (kDebugMode) {
+          debugPrint(
+            'ResultApiService.submitToCache rejected HTTP ${response.statusCode}: ${response.body}',
+          );
+        }
+        return CacheSubmitStatus.rejected;
+      }
       if (kDebugMode) {
         debugPrint(
           'ResultApiService.submitToCache HTTP ${response.statusCode}: ${response.body}',
@@ -108,6 +215,88 @@ class ResultApiService {
   static Future<bool> submitToCache(Map<String, dynamic> parsedResult) async {
     return (await submitToCacheDetailed(parsedResult)) ==
         CacheSubmitStatus.saved;
+  }
+
+  /// Fetches the full ranked leaderboard for either a branch cohort
+  /// (`batch` + `branch` + `programme`) or an entire batch year (`batch`).
+  static Future<RankingsLookupResult> fetchRankings({
+    required RankingListScope scope,
+    required String batch,
+    String? branch,
+    String? programme,
+  }) async {
+    if (testFetchRankingsOverride != null) {
+      return testFetchRankingsOverride!(
+        scope: scope,
+        batch: batch,
+        branch: branch,
+        programme: programme,
+      );
+    }
+    try {
+      final queryParams = <String, String>{
+        'scope': scope.apiValue,
+        'batch': batch.trim(),
+        if (scope == RankingListScope.branch) ...{
+          'branch': (branch ?? '').trim(),
+          'programme': (programme ?? '').trim(),
+        },
+      };
+      final uri = Uri.parse('$_baseUrl/rankings').replace(
+        queryParameters: queryParams,
+      );
+      final response = await http
+          .get(uri)
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is! Map<String, dynamic> || decoded['entries'] is! List) {
+          // Older backend deployments match `GET /:rollNo` with rollNo=RANKINGS
+          // and return `{ cached: false, source: 'NITH' }`.
+          return const RankingsLookupResult(
+            status: RankingsLookupStatus.unsupported,
+          );
+        }
+        final rawEntries = decoded['entries'] as List<dynamic>;
+        final entries = rawEntries
+            .whereType<Map>()
+            .map((e) => RankingEntry.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+        final total = (decoded['total'] as num?)?.toInt() ?? entries.length;
+        return RankingsLookupResult(
+          status: RankingsLookupStatus.ok,
+          data: RankingsListData(
+            scope: scope,
+            batch: decoded['batch'] as String? ?? batch.trim(),
+            branch: decoded['branch'] as String? ?? branch?.trim(),
+            programme: decoded['programme'] as String? ?? programme?.trim(),
+            total: total,
+            entries: entries,
+          ),
+        );
+      }
+      if (response.statusCode == 429) {
+        return const RankingsLookupResult(
+          status: RankingsLookupStatus.rateLimited,
+        );
+      }
+      if (response.statusCode == 400 || response.statusCode == 404) {
+        return const RankingsLookupResult(
+          status: RankingsLookupStatus.unsupported,
+        );
+      }
+      if (kDebugMode) {
+        debugPrint(
+          'ResultApiService.fetchRankings HTTP ${response.statusCode} '
+          'for scope=${scope.apiValue}, batch=$batch',
+        );
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('ResultApiService.fetchRankings error: $e');
+      }
+    }
+    return const RankingsLookupResult(status: RankingsLookupStatus.error);
   }
 
   /// Forces the backend to clear the cached result for a roll number.

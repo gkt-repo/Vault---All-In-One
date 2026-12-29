@@ -33,6 +33,7 @@ const BRANCH_MAP: Array<{ code: string; programme: string; branch: string }> = [
   { code: 'BEE',  programme: 'B.Tech', branch: 'Electrical Engineering' },
   { code: 'BME',  programme: 'B.Tech', branch: 'Mechanical Engineering' },
   { code: 'BCS',  programme: 'B.Tech', branch: 'Computer Science & Engineering' },
+  { code: 'BEC',  programme: 'B.Tech', branch: 'Electronics & Communication Engineering' },
   { code: 'ECE',  programme: 'B.Tech', branch: 'Electronics & Communication Engineering' },
   { code: 'BCHE', programme: 'B.Tech', branch: 'Chemical Engineering' },
   { code: 'BCH',  programme: 'B.Tech', branch: 'Chemical Engineering' },
@@ -52,8 +53,15 @@ const BRANCH_MAP: Array<{ code: string; programme: string; branch: string }> = [
   { code: 'MCS',  programme: 'M.Tech', branch: 'Computer Science & Engineering' },
   // MCA
   { code: 'MCA',  programme: 'MCA',    branch: 'Computer Applications' },
+  // MBA
+  { code: 'MBA',  programme: 'MBA',    branch: 'Management' },
+  { code: 'MB',   programme: 'MBA',    branch: 'Management' },
   // M.Sc
   { code: 'MSC',  programme: 'M.Sc',   branch: 'Sciences' },
+  { code: 'MCY',  programme: 'M.Sc',   branch: 'Chemistry' },
+  { code: 'MMA',  programme: 'M.Sc',   branch: 'Mathematics' },
+  { code: 'MPH',  programme: 'M.Sc',   branch: 'Physics' },
+  { code: 'MP',   programme: 'M.Sc',   branch: 'Physics' },
   // Ph.D
   { code: 'PHD',  programme: 'Ph.D',   branch: 'Research' },
 ];
@@ -62,6 +70,22 @@ const BRANCH_MAP: Array<{ code: string; programme: string; branch: string }> = [
 const SORTED_BRANCH_MAP = [...BRANCH_MAP].sort(
   (a, b) => b.code.length - a.code.length,
 );
+
+const BRANCH_ALIASES: Record<string, string> = {
+  'mathematics & computing': 'Mathematics & Scientific Computing',
+  'mathematics and computing': 'Mathematics & Scientific Computing',
+  'mathematics and scientific computing': 'Mathematics & Scientific Computing',
+  'material science': 'Material Science & Engineering',
+  'material science and engineering': 'Material Science & Engineering',
+};
+
+/**
+ * Normalizes known branch name aliases to the canonical DB representation.
+ */
+export function normalizeBranchName(rawBranch: string): string {
+  const collapsed = rawBranch.trim().replace(/\s+/g, ' ');
+  return BRANCH_ALIASES[collapsed.toLowerCase()] ?? collapsed;
+}
 
 /** Valid batch year prefixes as defined in college_models.dart. */
 const VALID_PREFIXES = ['18', '19', '20', '21', '22', '23', '24', '25', '26', '27'];
