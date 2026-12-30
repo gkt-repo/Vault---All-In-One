@@ -3,7 +3,20 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-  <path
-      android:fillColor="#FFFFFFFF"
-      android:pathData="M12,1L3,5v6c0,5.55 3.84,10.74 9,12 5.16,-1.26 9,-6.45 9,-12V5l-9,-4zm0,10.99h7c-0.53,4.12 -3.28,7.79 -7,8.94V12H5V6.3l7,-3.11v8.8z"/>
+    <!-- Back-left fanned card (visible wedge) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8.16,2.29L7.99,2.77L7.84,3.54L6.35,3.57L5.92,3.66L5.51,3.82L5.08,4.11L4.89,4.28L4.71,4.48L4.55,4.70L4.43,4.93L4.25,5.41L4.19,5.70L4.17,6.01L4.17,17.86L1.05,5.80L1.00,5.41L1.05,5.01L1.19,4.65L1.41,4.32L1.70,4.06L2.07,3.87L8.15,2.29Z" />
+    <!-- Middle fanned card (visible wedge) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M10.47,1.71L10.71,1.74L21.73,3.93L22.04,4.03L22.34,4.21L22.59,4.44L22.79,4.72L22.90,4.98L22.98,5.25L23.00,5.53L22.98,5.80L20.29,19.39L20.29,5.98L20.26,5.67L20.20,5.37L20.10,5.08L19.97,4.81L19.81,4.56L19.62,4.33L19.41,4.13L19.17,3.95L18.91,3.81L18.65,3.70L18.38,3.61L18.08,3.56L17.81,3.55L8.68,3.55L8.79,3.00L8.85,2.79L8.97,2.53L9.14,2.29L9.37,2.07L9.63,1.90L9.92,1.78L10.23,1.72Z" />
+    <!-- Front card with arch cutout (opposite winding for API 21+ nonZero fill) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M6.65,4.37H17.81A1.65,1.65 0 0,1 19.46,6.03V20.63A1.65,1.65 0 0,1 17.81,22.29H6.65A1.65,1.65 0 0,1 4.99,20.63V6.03A1.65,1.65 0 0,1 6.65,4.37ZM7.54,12.40V16.36A2.31,2.31 0 0,0 9.85,18.67H14.60A2.31,2.31 0 0,0 16.91,16.36V12.40A4.68,4.68 0 0,0 7.54,12.40Z" />
+    <!-- Inner vault arch island with keyhole cutout -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8.78,12.40A3.44,3.44 0 0,1 15.67,12.40V16.36A1.07,1.07 0 0,1 14.60,17.43H9.85A1.07,1.07 0 0,1 8.78,16.36ZM11.47,13.95L11.06,15.71Q11.01,16.02 11.35,16.02L13.11,16.02Q13.45,16.02 13.40,15.71L12.99,13.95A1.60,1.60 0 1,0 11.47,13.95Z" />
 </vector>
