@@ -28,11 +28,25 @@ const envSchema = z.object({
     .default('900000')
     .transform(Number),
 
-  /** Rate limit: max requests per window per IP (default 100). */
+  /** Rate limit: max GET requests per window per IP (default 800). */
   RATE_LIMIT_MAX: z
     .string()
-    .default('100')
-    .transform(Number),
+    .default('800')
+    .transform(Number)
+    .refine(
+      (n) => Number.isInteger(n) && n > 0,
+      'RATE_LIMIT_MAX must be a positive integer',
+    ),
+
+  /** Rate limit: max POST /api/results/cache writes per window per IP (default 60). */
+  CACHE_RATE_LIMIT_MAX: z
+    .string()
+    .default('60')
+    .transform(Number)
+    .refine(
+      (n) => Number.isInteger(n) && n > 0,
+      'CACHE_RATE_LIMIT_MAX must be a positive integer',
+    ),
 
   LOG_LEVEL: z
     .enum(['error', 'warn', 'info', 'debug'])

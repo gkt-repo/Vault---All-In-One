@@ -95,11 +95,13 @@ async function withServer(
   process.env.DATABASE_URL = 'postgresql://test:test@localhost:5432/test';
   process.env.NODE_ENV = 'test';
   process.env.RATE_LIMIT_MAX = '100';
+  process.env.CACHE_RATE_LIMIT_MAX = '60';
   for (const [k, v] of Object.entries(envOverrides)) {
     if (v === undefined) delete process.env[k];
     else process.env[k] = v;
   }
 
+  jest.doMock('dotenv/config', () => ({}));
   jest.doMock('../config/database', () => ({
     __esModule: true,
     default: mockPrisma,
@@ -685,6 +687,63 @@ describe('backend API routes & middleware', () => {
           entries: [],
         });
         expect(mockTx.$queryRaw).toHaveBeenCalledTimes(2);
+      },
+    );
+  });
+
+  it('defaults GET limit to 800 and decouples POST /cache limit to 60', async () => {
+    await withServer(
+      {
+        RATE_LIMIT_MAX: undefined,
+        CACHE_RATE_LIMIT_MAX: undefined,
+        ADMIN_API_KEY: undefined,
+        RESULT_API_KEY: undefined,
+      },
+      async (baseUrl) => {
+        const getRes = await fetch(`${baseUrl}/api/results/24BCS001`);
+        expect(getRes.status).toBe(200);
+        expect(getRes.headers.get('ratelimit-limit')).toBe('800');
+
+        const postRes = await fetch(`${baseUrl}/api/results/cache`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        expect(postRes.status).toBe(400);
+        expect(postRes.headers.get('ratelimit-limit')).toBe('60');
+      },
+    );
+
+    await withServer(
+      {
+        RATE_LIMIT_MAX: '10',
+        CACHE_RATE_LIMIT_MAX: '2',
+        ADMIN_API_KEY: undefined,
+        RESULT_API_KEY: undefined,
+      },
+      async (baseUrl) => {
+        const p1 = await fetch(`${baseUrl}/api/results/cache`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const p2 = await fetch(`${baseUrl}/api/results/cache`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const p3 = await fetch(`${baseUrl}/api/results/cache`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        expect(p1.status).toBe(400);
+        expect(p2.status).toBe(400);
+        expect(p3.status).toBe(429);
+
+        // GET limiter remains independent and still allows requests.
+        const getRes = await fetch(`${baseUrl}/api/results/24BCS001`);
+        expect(getRes.status).toBe(200);
       },
     );
   });

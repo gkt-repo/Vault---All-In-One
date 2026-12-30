@@ -432,19 +432,46 @@ class _ResultScreenState extends State<ResultScreen> {
       ..sort((a, b) => a.semester.compareTo(b.semester));
     if (semesters.length < 2) return const SizedBox.shrink();
 
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('SGPA Trend', style: Theme.of(context).textTheme.titleMedium),
+            Text('SGPA Trend', style: theme.textTheme.titleMedium),
             const SizedBox(height: 24),
             SizedBox(
               height: 200,
               child: LineChart(
                 LineChartData(
                   gridData: const FlGridData(show: false),
+                  lineTouchData: LineTouchData(
+                    touchSpotThreshold: double.infinity,
+                    touchTooltipData: LineTouchTooltipData(
+                      tooltipBorderRadius: BorderRadius.circular(8),
+                      fitInsideHorizontally: true,
+                      fitInsideVertically: true,
+                      getTooltipColor: (_) => scheme.primary,
+                      getTooltipItems: (touchedSpots) => touchedSpots
+                          .map(
+                            (spot) => LineTooltipItem(
+                              'Sem ${spot.x.toInt()}\n${spot.y.toStringAsFixed(2)}',
+                              (theme.textTheme.labelMedium ?? const TextStyle())
+                                  .copyWith(
+                                    color: scheme.onPrimary,
+                                    fontWeight: FontWeight.w700,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ),
                   titlesData: FlTitlesData(
                     rightTitles: const AxisTitles(
                       sideTitles: SideTitles(showTitles: false),
@@ -472,15 +499,13 @@ class _ResultScreenState extends State<ResultScreen> {
                           .map((s) => FlSpot(s.semester.toDouble(), s.sgpa))
                           .toList(),
                       isCurved: true,
-                      color: Theme.of(context).colorScheme.primary,
+                      color: scheme.primary,
                       barWidth: 3,
                       isStrokeCapRound: true,
                       dotData: const FlDotData(show: true),
                       belowBarData: BarAreaData(
                         show: true,
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.primary.withValues(alpha: 0.1),
+                        color: scheme.primary.withValues(alpha: 0.1),
                       ),
                     ),
                   ],

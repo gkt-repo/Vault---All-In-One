@@ -308,7 +308,10 @@ class _RankingsListScreenState extends State<RankingsListScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                color: scheme.primaryContainer.withValues(alpha: 0.75),
+                color: Color.alphaBlend(
+                  scheme.primaryContainer,
+                  scheme.surface,
+                ),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Row(
@@ -474,9 +477,7 @@ class _RankingRowCard extends StatelessWidget {
     ].join(' • ');
 
     return Material(
-      color: isCurrent
-          ? scheme.primaryContainer.withValues(alpha: 0.45)
-          : scheme.surface,
+      color: isCurrent ? scheme.primaryContainer : scheme.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(

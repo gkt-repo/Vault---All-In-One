@@ -274,7 +274,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               ),
               const SizedBox(height: 2),
               Text(
-                'Version 4.1.0',
+                'Version 4.1.2',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],

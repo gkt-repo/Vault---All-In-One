@@ -112,6 +112,8 @@ class NithBatchPrefetcher {
   static SharedPreferences? _prefs;
   static final Set<String> _cachedRolls = <String>{};
   static final Set<String> _notFoundRolls = <String>{};
+  static final Map<String, List<({int fromAfter, int maxCoveredAfter})>>
+  _completedRanges = <String, List<({int fromAfter, int maxCoveredAfter})>>{};
   static final Queue<_PrefetchJob> _queue = Queue<_PrefetchJob>();
   static _PrefetchJob? _currentJob;
   static PrefetchCancelToken? _currentToken;
@@ -236,6 +238,7 @@ class NithBatchPrefetcher {
     cancelActive();
     _cachedRolls.clear();
     _notFoundRolls.clear();
+    _completedRanges.clear();
     _currentJob = null;
     _workerRunning = false;
     enabled = true;
@@ -486,11 +489,21 @@ class NithBatchPrefetcher {
       );
     }
 
+    final afterSerial =
+        (job.parsed.number <= 0 ? 0 : job.parsed.number) + job.nextOffset;
+    if (_isRangeCompleted(job.year, job.parsed.prefix, afterSerial)) {
+      if (kDebugMode) {
+        debugPrint(
+          'NithBatchPrefetcher: skipping ${job.rollNo} '
+          '(range after=$afterSerial already verified complete this session)',
+        );
+      }
+      return (saved: 0, abortQueue: false);
+    }
+
     // Fetch already-cached roll numbers for this branch in one bulk request so
     // we skip cached rolls instantly without sending one GET per roll.
     Set<String>? bulkCached;
-    final afterSerial =
-        (job.parsed.number <= 0 ? 0 : job.parsed.number) + job.nextOffset;
     final bulkResp = await ResultApiService.fetchCachedRolls(
       prefix: job.parsed.prefix,
       after: afterSerial,
@@ -519,6 +532,9 @@ class NithBatchPrefetcher {
     }
 
     var skippedViaBulk = false;
+    var hitEndOfBranch = false;
+    var hadSkippedError = false;
+    int? endBranchSerial;
     int? earliestFailedOffset;
     final failedSubmits =
         <({String candidate, Map<String, dynamic> payload})>[];
@@ -543,6 +559,8 @@ class NithBatchPrefetcher {
               'at $candidate (cached notFound)',
             );
           }
+          hitEndOfBranch = true;
+          endBranchSerial = candidateNumber;
           break;
         }
         continue;
@@ -571,6 +589,7 @@ class NithBatchPrefetcher {
         }
         if (cacheResp.source == 'ERROR') {
           consecutiveErrors++;
+          hadSkippedError = true;
           if (kDebugMode) {
             debugPrint(
               'NithBatchPrefetcher: checkCache error for $candidate '
@@ -643,6 +662,7 @@ class NithBatchPrefetcher {
         }
         if (submitStatus == CacheSubmitStatus.rejected) {
           consecutiveErrors = 0;
+          hadSkippedError = true;
           job.nextOffset = offset + 1;
           job.uncachedSearched = uncachedSearched;
           _persistQueue();
@@ -699,10 +719,13 @@ class NithBatchPrefetcher {
               'at $candidate',
             );
           }
+          hitEndOfBranch = true;
+          endBranchSerial = candidateNumber;
           break;
         }
       } else {
         consecutiveErrors++;
+        hadSkippedError = true;
         if (kDebugMode) {
           debugPrint(
             'NithBatchPrefetcher: ${outcome.status} for $candidate '
@@ -740,6 +763,24 @@ class NithBatchPrefetcher {
       }
     }
 
+    if (hitEndOfBranch &&
+        endBranchSerial != null &&
+        !abortQueue &&
+        !hadSkippedError &&
+        failedSubmits.isEmpty &&
+        job.generation == _activeGeneration &&
+        !token.isCancelled) {
+      final maxCoveredAfter = endBranchSerial - _maxConsecutiveNotFound;
+      if (maxCoveredAfter >= afterSerial) {
+        _recordCompletedRange(
+          job.year,
+          job.parsed.prefix,
+          afterSerial,
+          maxCoveredAfter,
+        );
+      }
+    }
+
     if (kDebugMode) {
       debugPrint(
         'NithBatchPrefetcher: finished after ${job.rollNo} '
@@ -748,6 +789,31 @@ class NithBatchPrefetcher {
     }
 
     return (saved: savedCount, abortQueue: abortQueue);
+  }
+
+  static bool _isRangeCompleted(String year, String prefix, int afterSerial) {
+    final ranges = _completedRanges['$year:$prefix'];
+    if (ranges == null) return false;
+    return ranges.any(
+      (r) => afterSerial >= r.fromAfter && afterSerial <= r.maxCoveredAfter,
+    );
+  }
+
+  static void _recordCompletedRange(
+    String year,
+    String prefix,
+    int fromAfter,
+    int maxCoveredAfter,
+  ) {
+    if (_completedRanges.length >= _maxSessionCacheSize) {
+      _completedRanges.clear();
+    }
+    final key = '$year:$prefix';
+    final ranges = _completedRanges.putIfAbsent(key, () => []);
+    if (ranges.length >= 20) {
+      ranges.removeAt(0);
+    }
+    ranges.add((fromAfter: fromAfter, maxCoveredAfter: maxCoveredAfter));
   }
 
   static void _recordCached(String rollNo) {

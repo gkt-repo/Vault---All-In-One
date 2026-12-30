@@ -14,7 +14,7 @@ import { env } from '../config/env';
 
 /**
  * Standard limiter for all GET endpoints.
- * Default: 100 requests per 15 minutes per IP.
+ * Default: 800 requests per 15 minutes per IP (sized for shared campus NAT IPs).
  */
 export const generalLimiter = rateLimit({
   windowMs: env.RATE_LIMIT_WINDOW_MS,
@@ -29,12 +29,12 @@ export const generalLimiter = rateLimit({
 
 /**
  * Stricter limiter for the POST /api/results/cache endpoint.
- * Prevents a single client from flooding the database.
- * Default: 30 requests per 15 minutes per IP.
+ * Decoupled from RATE_LIMIT_MAX so raising read limits does not widen writes.
+ * Default: 60 requests per 15 minutes per IP.
  */
 export const cacheLimiter = rateLimit({
   windowMs: env.RATE_LIMIT_WINDOW_MS,
-  max: Math.ceil(env.RATE_LIMIT_MAX * 0.3),
+  max: env.CACHE_RATE_LIMIT_MAX,
   standardHeaders: true,
   legacyHeaders: false,
   message: {

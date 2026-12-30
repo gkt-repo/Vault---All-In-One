@@ -26,7 +26,9 @@ const _subjectColors = [
 const _dayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 class AttendanceScreen extends StatefulWidget {
-  const AttendanceScreen({super.key});
+  const AttendanceScreen({super.key, @visibleForTesting this.provider});
+
+  final AttendanceProvider? provider;
 
   @override
   State<AttendanceScreen> createState() => _AttendanceScreenState();
@@ -48,6 +50,13 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final injected = widget.provider;
+    if (injected != null) {
+      return ChangeNotifierProvider.value(
+        value: injected,
+        child: const _AttendanceView(),
+      );
+    }
     return ChangeNotifierProvider(
       create: (_) => AttendanceProvider()..load(),
       child: const _AttendanceView(),
@@ -96,8 +105,10 @@ class _AttendanceView extends StatelessWidget {
         ),
         floatingActionButton: FloatingActionButton.extended(
           onPressed: () => _showAddMenu(context, p),
-          icon: const Icon(Icons.add),
-          label: const Text('Add'),
+          backgroundColor: Colors.black,
+          foregroundColor: Colors.white,
+          icon: const Icon(Icons.add, color: Colors.white),
+          label: const Text('Add', style: TextStyle(color: Colors.white)),
         ),
         body: p.loading
             ? const Center(child: CircularProgressIndicator())
@@ -186,8 +197,8 @@ class _AttendanceView extends StatelessWidget {
           children: [
             ListTile(
               leading: const Icon(Icons.document_scanner_outlined),
-              title: const Text('Scan privately on this device'),
-              subtitle: const Text('Offline OCR · no image upload'),
+              title: const Text('Scan Time table'),
+              // subtitle: const Text('Offline OCR · no image upload'),
               onTap: () => Navigator.pop(sheetContext, 'device'),
             ),
             ListTile(
@@ -417,93 +428,92 @@ class _SubjectList extends StatelessWidget {
         subtitle: emptySubtitle,
       );
     }
-    final scheme = Theme.of(context).colorScheme;
     final hasOverall = showOverall && provider.overallStats.held > 0;
+    final isToday = showQuickMark;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 96),
+      padding: isToday
+          ? EdgeInsets.fromLTRB(16, 14, 16, subjects.length <= 7 ? 10 : 96)
+          : const EdgeInsets.fromLTRB(16, 14, 16, 96),
       children: [
         if (hasOverall) ...[
           _overallCard(context, provider),
           const SizedBox(height: 12),
         ],
-        Material(
-          color: scheme.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
-            side: BorderSide(color: scheme.outlineVariant),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            children: [
-              for (var i = 0; i < subjects.length; i++) ...[
-                if (i > 0)
-                  Divider(height: 1, color: scheme.outlineVariant),
-                _subjectRow(context, provider, subjects[i]),
-              ],
-            ],
-          ),
-        ),
+        for (var i = 0; i < subjects.length; i++) ...[
+          if (i > 0) SizedBox(height: isToday ? 10 : 12),
+          _subjectRow(context, provider, subjects[i]),
+        ],
       ],
     );
   }
 
   Widget _overallCard(BuildContext context, AttendanceProvider p) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final stats = p.overallStats;
     final percent = stats.percent!;
     final color = AttendanceStats.percentColor(percent, isDark: isDark);
     return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Row(
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Overall',
-                        style: theme.textTheme.labelMedium,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${stats.attended} of ${stats.held} classes'
-                        '${stats.cancelled > 0 ? ' · ${stats.cancelled} cancelled' : ''}',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Overall attendance',
+                    style: theme.textTheme.titleMedium,
                   ),
-                ),
-                Text(
-                  '${percent.toStringAsFixed(1)}%',
-                  style: theme.textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: color,
-                    fontFeatures: AppTheme.tabular,
+                  const SizedBox(height: 4),
+                  Text(
+                    'Attended ${stats.attended} of ${stats.held} classes'
+                    '${stats.cancelled > 0 ? ' • ${stats.cancelled} cancelled' : ''}',
+                    style: theme.textTheme.bodySmall,
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-            const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: percent / 100,
-                minHeight: 5,
+            Text(
+              '${percent.toStringAsFixed(1)}%',
+              style: TextStyle(
+                fontSize: 24,
+                fontWeight: FontWeight.w800,
                 color: color,
-                backgroundColor: theme.colorScheme.surfaceContainerHigh,
+                fontFeatures: AppTheme.tabular,
               ),
             ),
           ],
         ),
       ),
+    );
+  }
+
+  static ({Color fill, Color border}) _cardColors(
+    ColorScheme scheme,
+    bool isDark,
+    AttendanceStatus? status,
+  ) {
+    if (status == null) {
+      return (fill: scheme.surface, border: scheme.outlineVariant);
+    }
+    final accent = status.colorFor(isDark);
+    final (fillAlpha, borderAlpha) = switch (status) {
+      AttendanceStatus.present || AttendanceStatus.absent =>
+        isDark ? (0.13, 0.38) : (0.08, 0.32),
+      AttendanceStatus.extra => isDark ? (0.12, 0.34) : (0.07, 0.28),
+      AttendanceStatus.cancelled => isDark ? (0.09, 0.26) : (0.06, 0.22),
+    };
+    return (
+      fill: Color.alphaBlend(accent.withValues(alpha: fillAlpha), scheme.surface),
+      border: accent.withValues(alpha: borderAlpha),
     );
   }
 
@@ -515,192 +525,334 @@ class _SubjectList extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
+    final isToday = showQuickMark;
     final stats = p.statsFor(s.id);
     final percent = stats.percent;
-    final subjectColor = Color(s.color ?? _subjectColors.first);
     final pctColor = percent == null
         ? scheme.onSurfaceVariant
         : AttendanceStats.percentColor(percent, isDark: isDark);
     final todayKey = dateKeyOf(DateTime.now());
-    final markedToday = p.entriesOn(s.id, todayKey).isNotEmpty;
+    final todayEntries = p.entriesOn(s.id, todayKey);
+    final activeTodayStatus = p.uniformStatusOn(s.id, todayKey);
+    final cardColors = _cardColors(scheme, isDark, activeTodayStatus);
 
-    final dayBadge = s.scheduledDays.isEmpty
+    final dayBadge = s.scheduledDays.isEmpty || s.scheduledDays.length == 7
         ? 'Every day'
         : s.scheduledDays.map((d) => _dayLabels[d - 1]).join(' · ');
+    final initial = s.name.isEmpty ? '?' : s.name.characters.first.toUpperCase();
+    final subjectColor = Color(s.color ?? _subjectColors.first);
+    final countsText = stats.held == 0 && stats.cancelled == 0
+        ? 'Nothing marked yet'
+        : 'Attended ${stats.attended} of ${stats.held}'
+              '${stats.extra > 0 ? ' • ${stats.extra} extra' : ''}'
+              '${stats.cancelled > 0 ? ' • ${stats.cancelled} cancelled' : ''}';
+    final todayCountsText = stats.held == 0 && stats.cancelled == 0
+        ? 'Nothing marked'
+        : '${stats.attended}/${stats.held}'
+              '${stats.extra > 0 ? ' · ${stats.extra} extra' : ''}'
+              '${stats.cancelled > 0 ? ' · ${stats.cancelled} cancelled' : ''}';
+    final todaySubtitleCounts = todayEntries.length > 1
+        ? '$todayCountsText · ${todayEntries.length} today'
+        : todayCountsText;
 
-    return InkWell(
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => ChangeNotifierProvider.value(
-            value: p,
-            child: SubjectCalendarScreen(subjectId: s.id),
-          ),
+    void openCalendar() => Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ChangeNotifierProvider.value(
+          value: p,
+          child: SubjectCalendarScreen(subjectId: s.id),
         ),
       ),
-      onLongPress: () => _showTodayAttendanceMenu(context, p, s),
-      child: IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(width: 3, color: subjectColor),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(13, 12, 6, 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            s.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyLarge?.copyWith(
-                              fontWeight: FontWeight.w500,
-                              fontSize: 15,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          percent == null
-                              ? '—'
-                              : '${percent.toStringAsFixed(1)}%',
-                          style: theme.textTheme.titleSmall?.copyWith(
+    );
+
+    if (isToday) {
+      return AnimatedContainer(
+        key: ValueKey(s.id),
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          color: cardColors.fill,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: cardColors.border),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: BorderRadius.circular(19),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: openCalendar,
+            onLongPress: () => _showTodayAttendanceMenu(context, p, s),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 7, 12, 7),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 18,
+                        backgroundColor: subjectColor,
+                        child: Text(
+                          initial,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
                             fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: pctColor,
-                            fontFeatures: AppTheme.tabular,
                           ),
                         ),
-                        if (markedToday && !showQuickMark)
-                          Padding(
-                            padding: const EdgeInsets.only(left: 5),
-                            child: Semantics(
-                              label: 'Attendance marked today',
-                              child: Tooltip(
-                                message: 'Attendance marked today',
-                                child: Icon(
-                                  Icons.check_circle_outline,
-                                  color: AppTheme.success(isDark),
-                                  size: 16,
+                      ),
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    s.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 14.5,
+                                      height: 1.2,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  percent == null
+                                      ? '—'
+                                      : '${percent.toStringAsFixed(1)}%',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                    height: 1.2,
+                                    color: pctColor,
+                                    fontFeatures: AppTheme.tabular,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 1.5),
+                            Text.rich(
+                              TextSpan(
+                                children: [
+                                  TextSpan(
+                                    text: dayBadge,
+                                    style: TextStyle(
+                                      color: scheme.primary,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                  TextSpan(text: ' · $todaySubtitleCounts'),
+                                ],
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontSize: 11.5,
+                                height: 1.2,
+                              ),
+                            ),
+                            if (percent != null) ...[
+                              const SizedBox(height: 4),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(4),
+                                child: LinearProgressIndicator(
+                                  value: percent / 100,
+                                  minHeight: 4,
+                                  color: pctColor,
+                                  backgroundColor: activeTodayStatus != null
+                                      ? scheme.onSurface.withValues(
+                                          alpha: isDark ? 0.12 : 0.08,
+                                        )
+                                      : scheme.surfaceContainerHighest,
                                 ),
                               ),
-                            ),
-                          ),
-                        PopupMenuButton<String>(
-                          padding: EdgeInsets.zero,
-                          iconSize: 19,
-                          onSelected: (v) {
-                            if (v == 'edit') {
-                              _AttendanceViewHelper.editSubject(
-                                context,
-                                p,
-                                existing: s,
-                              );
-                            }
-                            if (v == 'delete') {
-                              _AttendanceViewHelper.confirmDelete(
-                                context,
-                                p,
-                                s,
-                              );
-                            }
-                          },
-                          itemBuilder: (_) => const [
-                            PopupMenuItem(value: 'edit', child: Text('Edit')),
-                            PopupMenuItem(
-                              value: 'delete',
-                              child: Text('Delete'),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                    Text(
-                      stats.held == 0 && stats.cancelled == 0
-                          ? '$dayBadge · nothing marked'
-                          : '$dayBadge · ${stats.attended}/${stats.held}'
-                                '${stats.extra > 0 ? ' · ${stats.extra} extra' : ''}'
-                                '${stats.cancelled > 0 ? ' · ${stats.cancelled} cancelled' : ''}',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    if (percent != null) ...[
-                      const SizedBox(height: 8),
-                      Padding(
-                        padding: const EdgeInsets.only(right: 10),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(3),
-                          child: LinearProgressIndicator(
-                            value: percent / 100,
-                            minHeight: 4,
-                            color: pctColor,
-                            backgroundColor: scheme.surfaceContainerHigh,
-                          ),
-                        ),
-                      ),
-                    ],
-                    if (showQuickMark) ...[
-                      const SizedBox(height: 10),
-                      Padding(
-                        padding: const EdgeInsets.only(right: 10),
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 6,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            _quickMarkButton(
-                              context,
-                              label: 'Present',
-                              color: AppTheme.success(isDark),
-                              onTap: () => _quickMark(
-                                context,
-                                p,
-                                s,
-                                todayKey,
-                                AttendanceStatus.present,
-                              ),
-                            ),
-                            _quickMarkButton(
-                              context,
-                              label: 'Absent',
-                              color: AppTheme.danger(isDark),
-                              onTap: () => _quickMark(
-                                context,
-                                p,
-                                s,
-                                todayKey,
-                                AttendanceStatus.absent,
-                              ),
-                            ),
-                            _quickMarkButton(
-                              context,
-                              label: 'Cancelled',
-                              color: scheme.onSurfaceVariant,
-                              onTap: () => _quickMark(
-                                context,
-                                p,
-                                s,
-                                todayKey,
-                                AttendanceStatus.cancelled,
-                              ),
-                            ),
-                            if (markedToday)
-                              Icon(
-                                Icons.check,
-                                size: 15,
-                                color: AppTheme.success(isDark),
-                              ),
+                            ],
                           ],
                         ),
                       ),
                     ],
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      _quickMarkButton(
+                        context,
+                        label: 'Present',
+                        color: AttendanceStatus.present.colorFor(isDark),
+                        selected:
+                            activeTodayStatus == AttendanceStatus.present,
+                        cardTinted: activeTodayStatus != null,
+                        onTap: () => _quickMark(
+                          context,
+                          p,
+                          s,
+                          todayKey,
+                          AttendanceStatus.present,
+                        ),
+                      ),
+                      _quickMarkButton(
+                        context,
+                        label: 'Absent',
+                        color: AttendanceStatus.absent.colorFor(isDark),
+                        selected: activeTodayStatus == AttendanceStatus.absent,
+                        cardTinted: activeTodayStatus != null,
+                        onTap: () => _quickMark(
+                          context,
+                          p,
+                          s,
+                          todayKey,
+                          AttendanceStatus.absent,
+                        ),
+                      ),
+                      _quickMarkButton(
+                        context,
+                        label: 'Cancelled',
+                        color: AttendanceStatus.cancelled.colorFor(isDark),
+                        selected:
+                            activeTodayStatus == AttendanceStatus.cancelled,
+                        cardTinted: activeTodayStatus != null,
+                        onTap: () => _quickMark(
+                          context,
+                          p,
+                          s,
+                          todayKey,
+                          AttendanceStatus.cancelled,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
-          ],
+          ),
+        ),
+      );
+    }
+
+    return AnimatedContainer(
+      key: ValueKey(s.id),
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      decoration: BoxDecoration(
+        color: cardColors.fill,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: cardColors.border),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: BorderRadius.circular(23),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: openCalendar,
+          onLongPress: () => _showTodayAttendanceMenu(context, p, s),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  backgroundColor: subjectColor,
+                  child: Text(
+                    initial,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        s.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        dayBadge,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.primary,
+                          fontSize: 11,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        countsText,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      if (percent != null) ...[
+                        const SizedBox(height: 6),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: LinearProgressIndicator(
+                            value: percent / 100,
+                            minHeight: 5,
+                            color: pctColor,
+                            backgroundColor: activeTodayStatus != null
+                                ? scheme.onSurface.withValues(
+                                    alpha: isDark ? 0.12 : 0.08,
+                                  )
+                                : scheme.surfaceContainerHighest,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  percent == null ? '—' : '${percent.toStringAsFixed(1)}%',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: pctColor,
+                    fontFeatures: AppTheme.tabular,
+                  ),
+                ),
+                PopupMenuButton<String>(
+                  onSelected: (v) {
+                    if (v == 'edit') {
+                      _AttendanceViewHelper.editSubject(
+                        context,
+                        p,
+                        existing: s,
+                      );
+                    }
+                    if (v == 'delete') {
+                      _AttendanceViewHelper.confirmDelete(
+                        context,
+                        p,
+                        s,
+                      );
+                    }
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: 'edit',
+                      child: Text('Edit'),
+                    ),
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: Text('Delete'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -710,27 +862,49 @@ class _SubjectList extends StatelessWidget {
     BuildContext context, {
     required String label,
     required Color color,
+    required bool selected,
+    required bool cardTinted,
     required VoidCallback onTap,
   }) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = selected
+        ? (isDark ? const Color(0xFF111110) : Colors.white)
+        : color;
+    final bg = selected
+        ? color
+        : cardTinted
+            ? scheme.surface.withValues(alpha: isDark ? 0.35 : 0.72)
+            : color.withValues(alpha: 0.06);
     return InkWell(
       borderRadius: BorderRadius.circular(6),
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(6),
           border: Border.all(
-            color: color.withValues(alpha: 0.35),
+            color: selected ? color : color.withValues(alpha: 0.35),
           ),
-          color: color.withValues(alpha: 0.06),
+          color: bg,
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w500,
-            color: color,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (selected) ...[
+              Icon(Icons.check_rounded, size: 12, color: fg),
+              const SizedBox(width: 3),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.2,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: fg,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -744,17 +918,24 @@ class _SubjectList extends StatelessWidget {
     AttendanceStatus status,
   ) async {
     final messenger = ScaffoldMessenger.of(context);
-    final entry = await p.addEntry(s.id, dateKey, status);
+    final result = await p.setSingleEntryForDay(s.id, dateKey, status);
+    if (result == null || !context.mounted) return;
+    final statusLabel = status.label.toLowerCase();
+    final message = switch (result.replaced) {
+      [] => 'Marked ${s.name} as $statusLabel',
+      [final prev] =>
+        'Changed ${s.name} from ${prev.status.label.toLowerCase()} to $statusLabel',
+      final list =>
+        'Replaced ${list.length} entries for ${s.name} with $statusLabel',
+    };
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content: Text(
-            'Marked ${s.name} as ${status.label.toLowerCase()}',
-          ),
+          content: Text(message),
           action: SnackBarAction(
             label: 'Undo',
-            onPressed: () => p.deleteEntry(entry),
+            onPressed: () => p.restoreDayEntries(result.added, result.replaced),
           ),
         ),
       );
@@ -766,49 +947,71 @@ class _SubjectList extends StatelessWidget {
     AttendanceProvider p,
     AttSubject subject,
   ) async {
+    final todayKey = dateKeyOf(DateTime.now());
+    final todayEntries = p.entriesOn(subject.id, todayKey);
+    final activeStatus = p.uniformStatusOn(subject.id, todayKey);
+    final subtitle = todayEntries.isEmpty
+        ? 'Mark attendance for today'
+        : activeStatus != null
+            ? todayEntries.length == 1
+                ? 'Marked today as ${activeStatus.label} · tap another to change'
+                : '${todayEntries.length} entries marked as ${activeStatus.label} · tap another to replace'
+            : '${todayEntries.length} entries marked today · tap to replace';
+
     final status = await showModalBottomSheet<AttendanceStatus>(
       context: context,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                subject.name,
-                textAlign: TextAlign.center,
-                style: Theme.of(
-                  sheetContext,
-                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Mark attendance for today',
-                textAlign: TextAlign.center,
-                style: Theme.of(sheetContext).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 12),
-              ...AttendanceStatus.values.map(
-                (status) => ListTile(
-                  leading: Icon(
-                    status.icon,
-                    color: status.colorFor(
-                      Theme.of(sheetContext).brightness == Brightness.dark,
-                    ),
-                  ),
-                  title: Text(status.label),
-                  onTap: () => Navigator.pop(sheetContext, status),
+      builder: (sheetContext) {
+        final isDark = Theme.of(sheetContext).brightness == Brightness.dark;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  subject.name,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(sheetContext)
+                      .textTheme
+                      .titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
                 ),
-              ),
-            ],
+                const SizedBox(height: 4),
+                Text(
+                  subtitle,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(sheetContext).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+                ...AttendanceStatus.values.map(
+                  (status) {
+                    final isCurrent = activeStatus == status;
+                    final statusColor = status.colorFor(isDark);
+                    return ListTile(
+                      leading: Icon(status.icon, color: statusColor),
+                      title: Text(
+                        status.label,
+                        style: isCurrent
+                            ? const TextStyle(fontWeight: FontWeight.w600)
+                            : null,
+                      ),
+                      trailing: isCurrent
+                          ? Icon(Icons.check_rounded, color: statusColor)
+                          : null,
+                      onTap: () => Navigator.pop(sheetContext, status),
+                    );
+                  },
+                ),
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
-    if (status != null) {
-      await p.addEntry(subject.id, dateKeyOf(DateTime.now()), status);
+    if (status != null && context.mounted) {
+      await _quickMark(context, p, subject, todayKey, status);
     }
   }
 }

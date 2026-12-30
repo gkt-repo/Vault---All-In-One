@@ -38,7 +38,8 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-nith_user}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-nith_results}
       DIRECT_URL: postgresql://${POSTGRES_USER:-nith_user}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-nith_results}
       RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-900000}
-      RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-100}
+      RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-800}
+      CACHE_RATE_LIMIT_MAX: ${CACHE_RATE_LIMIT_MAX:-60}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
       TRUST_PROXY: ${TRUST_PROXY:-1}

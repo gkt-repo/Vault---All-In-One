@@ -1643,5 +1643,108 @@ void main() {
         );
       },
     );
+
+    test(
+      'skips repeat cached-rolls and portal probes once a branch range is verified complete this session',
+      () async {
+        NithBatchPrefetcher.stepDelay = Duration.zero;
+        var bulkCalls = 0;
+        var perRollChecks = 0;
+        final scraped = <String>[];
+        var failOnceOn005 = false;
+
+        ResultApiService.testFetchCachedRollsOverride = (prefix, after) async {
+          bulkCalls++;
+          return CachedRollsLookupResult(
+            status: CachedRollsLookupStatus.ok,
+            cachedRolls: {
+              for (var i = 2; i <= 10; i++)
+                if (i > after) '24BCH${i.toString().padLeft(3, '0')}',
+            },
+          );
+        };
+        ResultApiService.testCheckCacheOverride = (_) async {
+          perRollChecks++;
+          return const ResultApiResponse(cached: false, source: 'NITH');
+        };
+        NithResultScraper.testFetchOverride = (rollNo, _) async {
+          scraped.add(rollNo);
+          if (failOnceOn005 && rollNo == '24BCH005') {
+            failOnceOn005 = false;
+            return const NithScrapeOutcome.networkError('Temporary error');
+          }
+          final num = int.parse(rollNo.substring(5));
+          if (num > 10) return const NithScrapeOutcome.notFound();
+          return NithResultScraper.parseResultPage(
+            rollNo,
+            _sampleResultOneSemHtml.replaceAll('24BCS001', rollNo),
+          );
+        };
+        ResultApiService.testSubmitToCacheOverride = (_) async => true;
+
+        // First search verifies 24BCH after=1 through end of branch (011, 012 notFound).
+        expect(
+          await NithBatchPrefetcher.prefetchNext(
+            rollNo: '24BCH001',
+            year: '24',
+          ),
+          0,
+        );
+        expect(bulkCalls, 1);
+        expect(perRollChecks, 0);
+        expect(scraped, ['24BCH011', '24BCH012']);
+
+        // Repeat searches inside [1, 10] skip both backend and portal calls.
+        bulkCalls = 0;
+        scraped.clear();
+        expect(
+          await NithBatchPrefetcher.prefetchNext(
+            rollNo: '24BCH005',
+            year: '24',
+          ),
+          0,
+        );
+        expect(
+          await NithBatchPrefetcher.prefetchNext(
+            rollNo: '24BCH010',
+            year: '24',
+          ),
+          0,
+        );
+        expect(bulkCalls, 0);
+        expect(perRollChecks, 0);
+        expect(scraped, isEmpty);
+
+        // Search outside the covered range (after=0 -> checks 001, or after=11 -> checks 012, 013) still runs.
+        expect(
+          await NithBatchPrefetcher.prefetchNext(
+            rollNo: '24BCH000',
+            year: '24',
+          ),
+          1,
+        );
+        expect(bulkCalls, 1);
+        expect(scraped, ['24BCH001']);
+
+        // Transient error during a scan must NOT mark the range complete.
+        NithBatchPrefetcher.resetForTesting();
+        NithBatchPrefetcher.stepDelay = Duration.zero;
+        bulkCalls = 0;
+        scraped.clear();
+        failOnceOn005 = true;
+        ResultApiService.testFetchCachedRollsOverride = (prefix, after) async {
+          bulkCalls++;
+          return const CachedRollsLookupResult(
+            status: CachedRollsLookupStatus.ok,
+            cachedRolls: {'24BCH002', '24BCH003', '24BCH004'},
+          );
+        };
+        await NithBatchPrefetcher.prefetchNext(rollNo: '24BCH001', year: '24');
+        expect(bulkCalls, 1);
+        bulkCalls = 0;
+        await NithBatchPrefetcher.prefetchNext(rollNo: '24BCH001', year: '24');
+        expect(bulkCalls, 1);
+      },
+    );
   });
 }

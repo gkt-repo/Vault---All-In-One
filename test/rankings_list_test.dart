@@ -1,9 +1,20 @@
+import 'package:campus_vault/core/theme/app_theme.dart';
 import 'package:campus_vault/features/college/college_models.dart';
 import 'package:campus_vault/features/college/nith_batch_prefetcher.dart';
 import 'package:campus_vault/features/college/result_api_service.dart';
 import 'package:campus_vault/features/college/result_screen.dart';
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_fonts/google_fonts.dart';
+
+double _contrastRatio(Color a, Color b) {
+  final l1 = a.computeLuminance();
+  final l2 = b.computeLuminance();
+  final bright = l1 > l2 ? l1 : l2;
+  final dark = l1 > l2 ? l2 : l1;
+  return (bright + 0.05) / (dark + 0.05);
+}
 
 CachedStudentResult _sampleStudent() => const CachedStudentResult(
   rollNo: '24BCS001',
@@ -34,6 +45,10 @@ CachedStudentResult _sampleStudent() => const CachedStudentResult(
 );
 
 void main() {
+  setUpAll(() {
+    GoogleFonts.config.allowRuntimeFetching = false;
+  });
+
   setUp(() {
     NithBatchPrefetcher.enabled = false;
   });
@@ -313,4 +328,171 @@ void main() {
       expect(find.text('1 student'), findsOneWidget);
     },
   );
+
+  for (final brightness in [Brightness.light, Brightness.dark]) {
+    final mode = brightness == Brightness.light ? 'light' : 'dark';
+
+    testWidgets(
+      'rankings summary bar and highlighted row stay high-contrast in $mode mode',
+      (tester) async {
+        final theme = brightness == Brightness.light
+            ? AppTheme.light()
+            : AppTheme.dark();
+        final scheme = theme.colorScheme;
+
+        ResultApiService.testFetchRankingsOverride = ({
+          required scope,
+          required batch,
+          branch,
+          programme,
+        }) async {
+          return const RankingsLookupResult(
+            status: RankingsLookupStatus.ok,
+            data: RankingsListData(
+              scope: RankingListScope.branch,
+              batch: '24',
+              branch: 'Computer Science & Engineering',
+              programme: 'B.Tech',
+              total: 1,
+              entries: [
+                RankingEntry(
+                  rank: 2,
+                  rollNo: '24BCS001',
+                  name: 'Aarav Sharma',
+                  branch: 'Computer Science & Engineering',
+                  programme: 'B.Tech',
+                  latestSemester: 3,
+                  cgpa: 9.10,
+                  sgpa: 9.2,
+                ),
+              ],
+            ),
+          );
+        };
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: ResultScreen(
+              resultData: _sampleStudent(),
+              year: '24',
+              officialUrl: 'http://results.nith.ac.in/',
+              checkUpdatesOnOpen: false,
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Branch Rank'));
+        await tester.pumpAndSettle();
+
+        final summaryText = tester.widget<Text>(
+          find.text('24BCS001 • Aarav Sharma'),
+        );
+        final summaryBarFinder = find
+            .ancestor(
+              of: find.text('24BCS001 • Aarav Sharma'),
+              matching: find.byType(Container),
+            )
+            .first;
+        final summaryBar = tester.widget<Container>(summaryBarFinder);
+        final summaryDecoration = summaryBar.decoration! as BoxDecoration;
+        final summaryBg = Color.alphaBlend(
+          summaryDecoration.color!,
+          scheme.surfaceContainerHighest,
+        );
+        expect(
+          _contrastRatio(summaryText.style!.color!, summaryBg),
+          greaterThanOrEqualTo(4.5),
+        );
+
+        final currentRowMaterial = tester.widget<Material>(
+          find
+              .ancestor(
+                of: find.text('You'),
+                matching: find.byType(Material),
+              )
+              .first,
+        );
+        expect(currentRowMaterial.color, scheme.primaryContainer);
+        final rowBg = Color.alphaBlend(
+          currentRowMaterial.color!,
+          theme.scaffoldBackgroundColor,
+        );
+        final rollNoText = tester.widget<Text>(find.text('24BCS001'));
+        expect(
+          _contrastRatio(rollNoText.style!.color!, rowBg),
+          greaterThanOrEqualTo(4.5),
+        );
+      },
+    );
+
+    testWidgets(
+      'SGPA trend chart tooltip has high contrast and wide touch area in $mode mode',
+      (tester) async {
+        final theme = brightness == Brightness.light
+            ? AppTheme.light()
+            : AppTheme.dark();
+        final scheme = theme.colorScheme;
+
+        const multiSemStudent = CachedStudentResult(
+          rollNo: '24BCS001',
+          name: 'Aarav Sharma',
+          branch: 'Computer Science & Engineering',
+          programme: 'B.Tech',
+          batch: '24',
+          latestSemester: 2,
+          cgpa: 9.10,
+          sgpa: 9.20,
+          rankings: ResultRanking(branchRank: 2, yearRank: 3),
+          semesterResults: [
+            SemesterResult(semester: 1, sgpa: 8.80, cgpa: 8.80, subjects: []),
+            SemesterResult(semester: 2, sgpa: 9.20, cgpa: 9.00, subjects: []),
+          ],
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: const ResultScreen(
+              resultData: multiSemStudent,
+              year: '24',
+              officialUrl: 'http://results.nith.ac.in/',
+              checkUpdatesOnOpen: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final chart = tester.widget<LineChart>(find.byType(LineChart));
+        final touchData = chart.data.lineTouchData;
+        expect(touchData.touchSpotThreshold, double.infinity);
+
+        final tooltipData = touchData.touchTooltipData;
+        expect(tooltipData.fitInsideHorizontally, isTrue);
+        expect(tooltipData.fitInsideVertically, isTrue);
+
+        final bar = chart.data.lineBarsData.single;
+        final spot = LineBarSpot(bar, 0, bar.spots.last);
+        final tooltipBg = tooltipData.getTooltipColor(spot);
+        final tooltipItem = tooltipData.getTooltipItems([spot]).single!;
+
+        expect(tooltipItem.text, 'Sem 2\n9.20');
+        expect(
+          _contrastRatio(tooltipItem.textStyle.color!, tooltipBg),
+          greaterThanOrEqualTo(4.5),
+        );
+        expect(tooltipBg, scheme.primary);
+        expect(tooltipItem.textStyle.color, scheme.onPrimary);
+
+        // Touch well away from either dot's vertical line and verify no crash.
+        final chartRect = tester.getRect(find.byType(LineChart));
+        final gesture = await tester.startGesture(
+          Offset(chartRect.left + chartRect.width * 0.35, chartRect.center.dy),
+        );
+        await tester.pump();
+        await gesture.up();
+        await tester.pump();
+      },
+    );
+  }
 }

@@ -99,7 +99,7 @@ void main() {
     expect(find.text('General'), findsOneWidget);
     expect(find.text('Data'), findsOneWidget);
     expect(find.text('Security'), findsNothing);
-    expect(find.textContaining('Version 4.1.0'), findsOneWidget);
+    expect(find.textContaining('Version 4.1.2'), findsOneWidget);
     expect(find.text('Auto-lock timer'), findsNothing);
     expect(find.text('App PIN'), findsNothing);
     expect(find.text('Startup authentication'), findsNothing);
