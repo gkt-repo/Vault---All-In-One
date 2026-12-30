@@ -165,9 +165,7 @@ class _SubjectCalendarScreenState extends State<SubjectCalendarScreen> {
                 fontWeight:
                     isToday || entries.isNotEmpty ? FontWeight.w600 : null,
                 fontFeatures: AppTheme.tabular,
-                color: single != null
-                    ? (isDark ? const Color(0xFF111110) : Colors.white)
-                    : null,
+                color: single != null ? Colors.white : null,
               ),
             ),
           ),

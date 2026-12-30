@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/ids.dart';
 
 /// One class occurrence's outcome. A subject may have several entries on the
@@ -18,18 +17,7 @@ enum AttendanceStatus {
   final Color color;
   const AttendanceStatus(this.dbValue, this.label, this.icon, this.color);
 
-  Color colorFor(bool isDark) {
-    switch (this) {
-      case AttendanceStatus.present:
-        return AppTheme.success(isDark);
-      case AttendanceStatus.absent:
-        return AppTheme.danger(isDark);
-      case AttendanceStatus.cancelled:
-        return isDark ? const Color(0xFFA39E93) : const Color(0xFF6B685F);
-      case AttendanceStatus.extra:
-        return AppTheme.info(isDark);
-    }
-  }
+  Color colorFor(bool isDark) => color;
 
   static AttendanceStatus fromDb(String v) =>
       values.firstWhere((s) => s.dbValue == v, orElse: () => present);
@@ -163,8 +151,8 @@ class AttendanceStats {
   /// Traffic-light colour for a percentage (75% is the usual requirement).
   static Color percentColor(double percent, {bool isDark = false}) =>
       percent >= 75
-      ? AppTheme.success(isDark)
+      ? const Color(0xFF2E7D32)
       : percent >= 60
-      ? AppTheme.warning(isDark)
-      : AppTheme.danger(isDark);
+      ? const Color(0xFFEF6C00)
+      : const Color(0xFFC62828);
 }

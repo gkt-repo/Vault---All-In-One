@@ -441,7 +441,7 @@ class _SubjectList extends StatelessWidget {
           const SizedBox(height: 12),
         ],
         for (var i = 0; i < subjects.length; i++) ...[
-          if (i > 0) SizedBox(height: isToday ? 10 : 12),
+          if (i > 0) SizedBox(height: isToday ? 14 : 12),
           _subjectRow(context, provider, subjects[i]),
         ],
       ],
@@ -868,9 +868,7 @@ class _SubjectList extends StatelessWidget {
   }) {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final fg = selected
-        ? (isDark ? const Color(0xFF111110) : Colors.white)
-        : color;
+    final fg = selected ? Colors.white : color;
     final bg = selected
         ? color
         : cardTinted
@@ -917,28 +915,7 @@ class _SubjectList extends StatelessWidget {
     int dateKey,
     AttendanceStatus status,
   ) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final result = await p.setSingleEntryForDay(s.id, dateKey, status);
-    if (result == null || !context.mounted) return;
-    final statusLabel = status.label.toLowerCase();
-    final message = switch (result.replaced) {
-      [] => 'Marked ${s.name} as $statusLabel',
-      [final prev] =>
-        'Changed ${s.name} from ${prev.status.label.toLowerCase()} to $statusLabel',
-      final list =>
-        'Replaced ${list.length} entries for ${s.name} with $statusLabel',
-    };
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          action: SnackBarAction(
-            label: 'Undo',
-            onPressed: () => p.restoreDayEntries(result.added, result.replaced),
-          ),
-        ),
-      );
+    await p.setSingleEntryForDay(s.id, dateKey, status);
   }
 
   /// Opens a quick, today-only attendance menu from a subject card long press.
@@ -1053,12 +1030,13 @@ abstract class _AttendanceViewHelper {
     AttendanceProvider p,
     AttSubject s,
   ) async {
+    final messenger = ScaffoldMessenger.of(context);
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete subject?'),
         content: Text(
-          '"${s.name}" and its entire attendance history will be permanently deleted.',
+          '"${s.name}" and its attendance history will be deleted.',
         ),
         actions: [
           TextButton(
@@ -1076,7 +1054,20 @@ abstract class _AttendanceViewHelper {
         ],
       ),
     );
-    if (ok == true) await p.deleteSubject(s);
+    if (ok != true) return;
+    final removedEntries = await p.deleteSubject(s);
+    if (!context.mounted) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('Deleted "${s.name}"'),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () => p.restoreSubject(s, removedEntries),
+          ),
+        ),
+      );
   }
 }
 

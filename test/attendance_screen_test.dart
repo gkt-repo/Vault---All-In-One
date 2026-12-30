@@ -185,7 +185,7 @@ void main() {
   );
 
   testWidgets(
-    'Today tab uses 10dp gap and fits 7 marked CircleAvatar cards without scrolling on 412x915',
+    'Today tab uses 14dp gap and fits 7 marked CircleAvatar cards without scrolling on 412x915',
     (tester) async {
       final (:provider, :settings) = await _makeProviders(subjectCount: 7);
       addTearDown(provider.dispose);
@@ -208,12 +208,12 @@ void main() {
       final second = tester.getRect(find.byKey(const ValueKey('s1')));
       final tabBarBottom = tester.getRect(find.byType(TabBar)).bottom;
       expect(first.top - tabBarBottom, 14.0);
-      expect(second.top - first.bottom, 10.0);
+      expect(second.top - first.bottom, 14.0);
     },
   );
 
   testWidgets(
-    'Today quick-mark pill updates status and shows Undo',
+    'Today quick-mark pill updates status without showing Undo snackbar',
     (tester) async {
       final (:provider, :settings) =
           await _makeProviders(subjectCount: 1, markToday: false);
@@ -234,7 +234,55 @@ void main() {
         provider.uniformStatusOn('s0', dateKeyOf(DateTime.now())),
         AttendanceStatus.present,
       );
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.text('Undo'), findsNothing);
+
+      await tester.tap(find.text('Absent'));
+      await tester.pumpAndSettle();
+
+      expect(
+        provider.uniformStatusOn('s0', dateKeyOf(DateTime.now())),
+        AttendanceStatus.absent,
+      );
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.text('Undo'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Deleting a subject from All Subjects shows Undo snackbar and restores subject with entries',
+    (tester) async {
+      final (:provider, :settings) = await _makeProviders(subjectCount: 2);
+      addTearDown(provider.dispose);
+      addTearDown(settings.dispose);
+
+      await _pumpScreen(
+        tester,
+        provider: provider,
+        settings: settings,
+        size: const Size(390, 844),
+      );
+
+      await tester.tap(find.text('All Subjects'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(provider.subjectById('s0'), isNull);
+      expect(provider.entriesFor('s0'), isEmpty);
+      expect(find.text('Deleted "Subject 1"'), findsOneWidget);
       expect(find.text('Undo'), findsOneWidget);
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      expect(provider.subjectById('s0')?.name, 'Subject 1');
+      expect(provider.entriesFor('s0'), hasLength(2));
     },
   );
 

@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -96,6 +97,18 @@ void main() {
         ]).percent,
         100,
       );
+    });
+
+    test('uses backup green, orange, red, blue, grey color palette', () {
+      expect(AttendanceStats.percentColor(80), const Color(0xFF2E7D32));
+      expect(AttendanceStats.percentColor(80, isDark: true), const Color(0xFF2E7D32));
+      expect(AttendanceStats.percentColor(65), const Color(0xFFEF6C00));
+      expect(AttendanceStats.percentColor(50), const Color(0xFFC62828));
+      expect(AttendanceStatus.present.colorFor(false), const Color(0xFF2E7D32));
+      expect(AttendanceStatus.present.colorFor(true), const Color(0xFF2E7D32));
+      expect(AttendanceStatus.absent.colorFor(false), const Color(0xFFC62828));
+      expect(AttendanceStatus.cancelled.colorFor(false), const Color(0xFF757575));
+      expect(AttendanceStatus.extra.colorFor(false), const Color(0xFF1565C0));
     });
   });
 
@@ -354,6 +367,23 @@ void main() {
       ]);
       expect(await db.query('att_entry'), isEmpty);
       expect(provider.entries, isEmpty);
+    });
+
+    test('deleteSubject returns entries and restoreSubject recovers subject and history',
+        () async {
+      await provider.addEntry('s1', yesterday, AttendanceStatus.present);
+      await provider.addEntry('s1', today, AttendanceStatus.absent);
+      final s1 = provider.subjectById('s1')!;
+
+      final removed = await provider.deleteSubject(s1);
+      expect(removed, hasLength(2));
+      expect(provider.subjectById('s1'), isNull);
+      expect(await db.query('att_entry'), isEmpty);
+
+      await provider.restoreSubject(s1, removed);
+      expect(provider.subjectById('s1')?.name, 'Maths');
+      expect(provider.entriesFor('s1'), hasLength(2));
+      expect(provider.statsFor('s1').percent, closeTo(50.0, 0.0001));
     });
   });
 }

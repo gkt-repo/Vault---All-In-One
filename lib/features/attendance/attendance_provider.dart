@@ -137,9 +137,25 @@ class AttendanceProvider extends ChangeNotifier {
         await _load();
       });
 
-  Future<void> deleteSubject(AttSubject s) => _serialized(() async {
+  Future<List<AttEntry>> deleteSubject(AttSubject s) => _serialized(() async {
+        final removedEntries = List<AttEntry>.from(entriesFor(s.id));
         await _subjectDao.delete(s.id);
         await _entryDao.deleteWhere('subjectId = ?', [s.id]);
+        await _load();
+        AttendanceTileStats.instance.reload();
+        return removedEntries;
+      });
+
+  /// Restores a deleted subject along with its captured attendance entries.
+  Future<void> restoreSubject(
+    AttSubject subject,
+    List<AttEntry> removedEntries,
+  ) =>
+      _serialized(() async {
+        await _subjectDao.upsert(subject);
+        for (final entry in removedEntries) {
+          await _entryDao.upsert(entry);
+        }
         await _load();
         AttendanceTileStats.instance.reload();
       });
