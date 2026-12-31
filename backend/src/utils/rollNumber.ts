@@ -80,6 +80,39 @@ const BRANCH_ALIASES: Record<string, string> = {
 };
 
 /**
+ * Programmes that share the same undergraduate year-ranking cohort
+ * (same hostels and comparable multi-year degree structure).
+ * M.Tech (and other PG/research programmes) are ranked separately.
+ */
+export const UG_YEAR_RANK_PROGRAMMES = [
+  'B.Tech',
+  'Dual Degree',
+  'B.Arch',
+] as const;
+
+export const UG_YEAR_RANK_LABEL = 'B.Tech, Dual Degree & B.Arch';
+
+const UG_YEAR_RANK_SET = new Set<string>(
+  UG_YEAR_RANK_PROGRAMMES.map((p) => p.toLowerCase()),
+);
+
+/**
+ * Returns true when a programme belongs to the shared UG year-ranking list
+ * (`B.Tech`, `Dual Degree`, `B.Arch`).
+ */
+export function isUgYearRankProgramme(programme: string): boolean {
+  return UG_YEAR_RANK_SET.has(programme.trim().toLowerCase());
+}
+
+/**
+ * Maps a programme name to the display label for its year-ranking cohort.
+ */
+export function resolveYearRankCohortLabel(programme: string): string {
+  const trimmed = programme.trim();
+  return isUgYearRankProgramme(trimmed) ? UG_YEAR_RANK_LABEL : trimmed;
+}
+
+/**
  * Normalizes known branch name aliases to the canonical DB representation.
  */
 export function normalizeBranchName(rawBranch: string): string {

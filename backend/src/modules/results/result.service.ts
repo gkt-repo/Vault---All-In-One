@@ -19,7 +19,10 @@ import {
   RankingsListResponse,
   RefreshResponse,
 } from './result.types';
-import { isValidNithRollNumber } from '../../utils/rollNumber';
+import {
+  isValidNithRollNumber,
+  resolveYearRankCohortLabel,
+} from '../../utils/rollNumber';
 import { logger } from '../../utils/logger';
 
 export const resultService = {
@@ -78,9 +81,15 @@ export const resultService = {
 
   /**
    * Returns ranked students for either a branch cohort (batch + branch +
-   * programme) or an entire batch year.
+   * programme) or a batch year (optionally filtered to a year-rank cohort,
+   * where B.Tech, Dual Degree, and B.Arch share one list and M.Tech is separate).
    */
   async getRankings(query: RankingsQuery): Promise<RankingsListResponse> {
+    const yearCohortLabel =
+      query.scope === 'year' && query.programme
+        ? resolveYearRankCohortLabel(query.programme)
+        : undefined;
+
     if (!isValidNithRollNumber(`${query.batch}XX`)) {
       return query.scope === 'branch'
         ? {
@@ -94,6 +103,7 @@ export const resultService = {
         : {
             scope: 'year',
             batch: query.batch,
+            ...(yearCohortLabel ? { programme: yearCohortLabel } : {}),
             total: 0,
             entries: [],
           };
@@ -121,10 +131,12 @@ export const resultService = {
     const { total, entries } = await resultRepository.findRankings({
       scope: 'year',
       batch: query.batch,
+      programme: query.programme,
     });
     return {
       scope: 'year',
       batch: query.batch,
+      ...(yearCohortLabel ? { programme: yearCohortLabel } : {}),
       total,
       entries,
     };

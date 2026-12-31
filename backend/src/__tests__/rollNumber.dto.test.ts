@@ -1,7 +1,10 @@
 import {
+  isUgYearRankProgramme,
   isValidNithRollNumber,
   normalizeBranchName,
   parseRollNumber,
+  resolveYearRankCohortLabel,
+  UG_YEAR_RANK_LABEL,
 } from '../utils/rollNumber';
 import {
   cachedRollsQuerySchema,
@@ -86,6 +89,19 @@ describe('rollNumber parser and validator', () => {
       'Material Science & Engineering',
     );
     expect(normalizeBranchName('Civil Engineering')).toBe('Civil Engineering');
+  });
+
+  it('groups B.Tech, Dual Degree, and B.Arch into one year-ranking cohort while keeping M.Tech separate', () => {
+    expect(isUgYearRankProgramme('B.Tech')).toBe(true);
+    expect(isUgYearRankProgramme('Dual Degree')).toBe(true);
+    expect(isUgYearRankProgramme('B.Arch')).toBe(true);
+    expect(isUgYearRankProgramme('  b.arch ')).toBe(true);
+    expect(isUgYearRankProgramme('M.Tech')).toBe(false);
+    expect(isUgYearRankProgramme('M.Sc')).toBe(false);
+    expect(resolveYearRankCohortLabel('B.Tech')).toBe(UG_YEAR_RANK_LABEL);
+    expect(resolveYearRankCohortLabel('Dual Degree')).toBe(UG_YEAR_RANK_LABEL);
+    expect(resolveYearRankCohortLabel('B.Arch')).toBe(UG_YEAR_RANK_LABEL);
+    expect(resolveYearRankCohortLabel('M.Tech')).toBe('M.Tech');
   });
 });
 

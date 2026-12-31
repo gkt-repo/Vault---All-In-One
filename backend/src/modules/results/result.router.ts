@@ -55,7 +55,7 @@ resultRouter.get(
  *
  * Returns all cached students ranked by CGPA descending for either:
  *   • scope=branch (requires batch, branch, programme)
- *   • scope=year   (requires batch)
+ *   • scope=year   (requires batch; optional programme — B.Tech/Dual Degree/B.Arch share UG list, M.Tech separate)
  *
  * Must be registered BEFORE `/:rollNo` so Express doesn't capture it as a param.
  */

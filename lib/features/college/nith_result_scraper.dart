@@ -181,6 +181,8 @@ NithRollMeta inferNithRollMeta(String rawRollNo) {
 
 /// Fetches and parses NIT Hamirpur results directly over HTTP without a WebView.
 class NithResultScraper {
+  static const String invalidRollNumberMessage =
+      'Kindly check the roll number.';
   static const Duration _timeout = Duration(seconds: 12);
 
   @visibleForTesting
@@ -233,6 +235,7 @@ class NithResultScraper {
     var sawNotFound = false;
     var sawParseError = false;
     var sawNetworkError = false;
+    String? notFoundMessage;
 
     try {
       for (final folder in candidateFolders(normalizedRoll, year)) {
@@ -293,6 +296,10 @@ class NithResultScraper {
           }
           if (outcome.status == NithScrapeStatus.notFound) {
             sawNotFound = true;
+            if (notFoundMessage == null ||
+                outcome.message == invalidRollNumberMessage) {
+              notFoundMessage = outcome.message;
+            }
             continue;
           }
           sawParseError = true;
@@ -308,7 +315,7 @@ class NithResultScraper {
 
     if (sawNotFound && !sawParseError && !sawNetworkError) {
       return NithScrapeOutcome.notFound(
-        'No result found on NITH portal for $normalizedRoll.',
+        notFoundMessage ?? 'No result found on NITH portal for $normalizedRoll.',
       );
     }
     if (sawParseError) {
@@ -318,7 +325,7 @@ class NithResultScraper {
     }
     if (sawNotFound) {
       return NithScrapeOutcome.notFound(
-        'No result found on NITH portal for $normalizedRoll.',
+        notFoundMessage ?? 'No result found on NITH portal for $normalizedRoll.',
       );
     }
     return const NithScrapeOutcome.networkError(
@@ -331,19 +338,29 @@ class NithResultScraper {
     final normalizedRoll = rollNumber
         .replaceAll(RegExp(r'\s+'), '')
         .toUpperCase();
-    final lower = html.toLowerCase();
-    if (lower.contains('roll number problem') ||
-        lower.contains('no record found')) {
+    final cleanHtml = _stripNoiseTags(html);
+    final pageTextWithLineBreaks = _htmlToText(
+      cleanHtml,
+      preserveLineBreaks: true,
+    );
+    final normalizedText = pageTextWithLineBreaks
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .toLowerCase();
+    if (normalizedText.contains('kindly check the roll number') ||
+        normalizedText.contains('try again with correct roll number')) {
+      return const NithScrapeOutcome.notFound(invalidRollNumberMessage);
+    }
+    if (normalizedText.contains('roll number problem') ||
+        normalizedText.contains('no record found')) {
       return NithScrapeOutcome.notFound(
         'No result found on NITH portal for $normalizedRoll.',
       );
     }
 
-    final cleanHtml = _stripNoiseTags(html);
     final rows = _extractRows(cleanHtml);
     final name = _extractStudentName(cleanHtml, rows);
     final pageSemester = _extractHighestSemesterFromText(
-      _htmlToText(cleanHtml, preserveLineBreaks: true),
+      pageTextWithLineBreaks,
     );
 
     final headerIndices = <int>[];

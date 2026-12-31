@@ -55,11 +55,14 @@ class _RankingsListScreenState extends State<RankingsListScreen> {
       _loading = true;
     });
 
+    final trimmedProgramme = widget.programme.trim();
     final result = await ResultApiService.fetchRankings(
       scope: widget.scope,
       batch: widget.batch,
       branch: _isBranchScope ? widget.branch : null,
-      programme: _isBranchScope ? widget.programme : null,
+      programme: _isBranchScope || trimmedProgramme.isNotEmpty
+          ? trimmedProgramme
+          : null,
     );
     if (!mounted) return;
 
@@ -254,9 +257,12 @@ class _RankingsListScreenState extends State<RankingsListScreen> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final batchText = 'Batch ${_batchLabel(data.batch)}';
+    final yearProgramme = data.programme?.trim() ?? '';
     final scopeSubtitle = _isBranchScope
         ? '${widget.branch} • ${widget.programme} • $batchText'
-        : '$batchText • All branches';
+        : yearProgramme.isNotEmpty
+            ? '$yearProgramme • $batchText'
+            : '$batchText • All branches';
     final countText = data.total > data.entries.length
         ? 'Showing ${data.entries.length} of ${data.total}'
         : '${data.total} student${data.total == 1 ? '' : 's'}';

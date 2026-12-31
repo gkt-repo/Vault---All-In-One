@@ -410,7 +410,7 @@ describe('backend API routes & middleware', () => {
     );
   });
 
-  it('partitions branch_rank by programme, returns cache miss on deleted race, and rejects malformed JSON with 400', async () => {
+  it('partitions branch_rank and year_rank by programme, returns cache miss on deleted race, and rejects malformed JSON with 400', async () => {
     const onlyStudent: MockStudent = {
       rollNo: '24DCS001',
       name: 'Dual Student',
@@ -442,9 +442,12 @@ describe('backend API routes & middleware', () => {
         const rawSqlArg = mockTx.$queryRaw.mock.calls[0]?.[0] as
           | TemplateStringsArray
           | undefined;
-        expect(rawSqlArg?.join(' ')).toContain(
-          'PARTITION BY branch, batch, programme',
+        const rawSqlText = rawSqlArg?.join(' ') ?? '';
+        expect(rawSqlText).toContain('PARTITION BY branch, batch, programme');
+        expect(rawSqlText).toContain(
+          "WHEN programme IN ('B.Tech', 'Dual Degree', 'B.Arch') THEN 'UG'",
         );
+        expect(rawSqlText).toContain('ELSE programme');
 
         // 2. Malformed JSON returns 400 instead of 500
         const badJson = await fetch(`${baseUrl}/api/results/cache`, {
@@ -669,6 +672,117 @@ describe('backend API routes & middleware', () => {
         expect(yearSql).not.toContain('AND branch =');
         expect(yearSql).not.toContain('AND programme =');
 
+        mockTx.$queryRaw.mockResolvedValueOnce([
+          {
+            rank: BigInt(1),
+            total_count: BigInt(3),
+            roll_no: '26BCS114',
+            name: 'Swasti Sharma',
+            branch: 'Computer Science & Engineering',
+            programme: 'B.Tech',
+            latest_semester: 1,
+            cgpa: 10,
+            sgpa: 10,
+          },
+          {
+            rank: BigInt(2),
+            total_count: BigInt(3),
+            roll_no: '26DEC028',
+            name: 'Vinayak',
+            branch: 'Electronics & Communication Engineering',
+            programme: 'Dual Degree',
+            latest_semester: 1,
+            cgpa: 9.7,
+            sgpa: 9.7,
+          },
+          {
+            rank: BigInt(3),
+            total_count: BigInt(3),
+            roll_no: '26BAR001',
+            name: 'Ananya',
+            branch: 'Architecture',
+            programme: 'B.Arch',
+            latest_semester: 1,
+            cgpa: 9.5,
+            sgpa: 9.5,
+          },
+        ]);
+
+        const ugYearRes = await fetch(
+          `${baseUrl}/api/results/rankings?scope=year&batch=26&programme=B.Tech`,
+        );
+        expect(ugYearRes.status).toBe(200);
+        const ugYearBody = (await ugYearRes.json()) as {
+          scope: string;
+          batch: string;
+          programme?: string;
+          total: number;
+          entries: Array<{ rank: number; rollNo: string; programme: string }>;
+        };
+        expect(ugYearBody.programme).toBe('B.Tech, Dual Degree & B.Arch');
+        expect(ugYearBody.entries.map((e) => e.rollNo)).toEqual([
+          '26BCS114',
+          '26DEC028',
+          '26BAR001',
+        ]);
+        const ugYearSql = (
+          mockTx.$queryRaw.mock.calls[2]?.[0] as TemplateStringsArray | undefined
+        )?.join(' ');
+        expect(ugYearSql).not.toContain('AND branch =');
+        expect(ugYearSql).toContain(
+          "AND programme IN ('B.Tech', 'Dual Degree', 'B.Arch')",
+        );
+
+        mockTx.$queryRaw.mockResolvedValueOnce([
+          {
+            rank: BigInt(1),
+            total_count: BigInt(2),
+            roll_no: '26MCE002',
+            name: 'Nasib',
+            branch: 'Civil Engineering',
+            programme: 'M.Tech',
+            latest_semester: 1,
+            cgpa: 9.64,
+            sgpa: 9.64,
+          },
+          {
+            rank: BigInt(2),
+            total_count: BigInt(2),
+            roll_no: '26MCS001',
+            name: 'Aditya Singh',
+            branch: 'Computer Science & Engineering',
+            programme: 'M.Tech',
+            latest_semester: 1,
+            cgpa: 9.09,
+            sgpa: 9.09,
+          },
+        ]);
+
+        const mtechYearRes = await fetch(
+          `${baseUrl}/api/results/rankings?scope=year&batch=26&programme=M.Tech`,
+        );
+        expect(mtechYearRes.status).toBe(200);
+        const mtechYearBody = (await mtechYearRes.json()) as {
+          scope: string;
+          batch: string;
+          programme?: string;
+          total: number;
+          entries: Array<{ rank: number; rollNo: string; programme: string }>;
+        };
+        expect(mtechYearBody.scope).toBe('year');
+        expect(mtechYearBody.batch).toBe('26');
+        expect(mtechYearBody.programme).toBe('M.Tech');
+        expect(mtechYearBody.total).toBe(2);
+        expect(mtechYearBody.entries.map((e) => e.rollNo)).toEqual([
+          '26MCE002',
+          '26MCS001',
+        ]);
+        const mtechYearSql = (
+          mockTx.$queryRaw.mock.calls[3]?.[0] as TemplateStringsArray | undefined
+        )?.join(' ');
+        expect(mtechYearSql).not.toContain('AND branch =');
+        expect(mtechYearSql).toContain('AND programme =');
+
         // Missing branch/programme when scope=branch returns 400
         const badBranchRes = await fetch(
           `${baseUrl}/api/results/rankings?scope=branch&batch=24`,
@@ -686,7 +800,29 @@ describe('backend API routes & middleware', () => {
           total: 0,
           entries: [],
         });
-        expect(mockTx.$queryRaw).toHaveBeenCalledTimes(2);
+        const unsupportedUgRes = await fetch(
+          `${baseUrl}/api/results/rankings?scope=year&batch=17&programme=Dual%20Degree`,
+        );
+        expect(unsupportedUgRes.status).toBe(200);
+        expect(await unsupportedUgRes.json()).toEqual({
+          scope: 'year',
+          batch: '17',
+          programme: 'B.Tech, Dual Degree & B.Arch',
+          total: 0,
+          entries: [],
+        });
+        const unsupportedProgRes = await fetch(
+          `${baseUrl}/api/results/rankings?scope=year&batch=17&programme=M.Tech`,
+        );
+        expect(unsupportedProgRes.status).toBe(200);
+        expect(await unsupportedProgRes.json()).toEqual({
+          scope: 'year',
+          batch: '17',
+          programme: 'M.Tech',
+          total: 0,
+          entries: [],
+        });
+        expect(mockTx.$queryRaw).toHaveBeenCalledTimes(4);
       },
     );
   });

@@ -218,7 +218,9 @@ class ResultApiService {
   }
 
   /// Fetches the full ranked leaderboard for either a branch cohort
-  /// (`batch` + `branch` + `programme`) or an entire batch year (`batch`).
+  /// (`batch` + `branch` + `programme`) or a batch year (`batch`, plus
+  /// optional `programme` — backend groups B.Tech/Dual Degree/B.Arch together
+  /// and keeps M.Tech separate).
   static Future<RankingsLookupResult> fetchRankings({
     required RankingListScope scope,
     required String batch,
@@ -234,13 +236,15 @@ class ResultApiService {
       );
     }
     try {
+      final trimmedProgramme = (programme ?? '').trim();
       final queryParams = <String, String>{
         'scope': scope.apiValue,
         'batch': batch.trim(),
         if (scope == RankingListScope.branch) ...{
           'branch': (branch ?? '').trim(),
-          'programme': (programme ?? '').trim(),
-        },
+          'programme': trimmedProgramme,
+        } else if (trimmedProgramme.isNotEmpty)
+          'programme': trimmedProgramme,
       };
       final uri = Uri.parse('$_baseUrl/rankings').replace(
         queryParameters: queryParams,
@@ -269,7 +273,9 @@ class ResultApiService {
             scope: scope,
             batch: decoded['batch'] as String? ?? batch.trim(),
             branch: decoded['branch'] as String? ?? branch?.trim(),
-            programme: decoded['programme'] as String? ?? programme?.trim(),
+            programme: scope == RankingListScope.branch
+                ? (decoded['programme'] as String? ?? programme?.trim())
+                : decoded['programme'] as String?,
             total: total,
             entries: entries,
           ),

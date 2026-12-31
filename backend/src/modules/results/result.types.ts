@@ -44,9 +44,9 @@ export interface Subject {
 // ─── Computed rankings ────────────────────────────────────────────────────────
 
 export interface Rankings {
-  /** Rank within the same batch + branch (e.g. only 24BMA students), ordered by CGPA descending. */
+  /** Rank within the same batch + branch + programme, ordered by CGPA descending. */
   branchRank: number;
-  /** Rank within the same batch year across ALL branches (e.g. all 24XXX students), ordered by CGPA descending. */
+  /** Rank within the same batch + year-rank cohort (B.Tech/Dual Degree/B.Arch shared; M.Tech separate). */
   yearRank: number;
 }
 

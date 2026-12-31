@@ -207,6 +207,94 @@ void main() {
         '<html><body><p>Roll number Problem</p></body></html>',
       );
       expect(outcome.status, NithScrapeStatus.notFound);
+      expect(
+        outcome.message,
+        'No result found on NITH portal for 24BCS999.',
+      );
+    });
+
+    test('detects Kindly Check the Roll Number page as notFound', () {
+      const invalidRollHtml = '''
+<html>
+<body bgcolor="#ccccff">
+  <p align="center"><b>Kindly&nbsp;Check\n  the Roll Number.</b></p>
+  <p align="center">Note: <font color="red">Try Again with Correct Roll Number</font></p>
+  <p align="center">Prepared and Maintained by : Computer Centre, NIT Hamirpur.</p>
+</body>
+</html>
+''';
+      final outcome = NithResultScraper.parseResultPage(
+        '24BCS999',
+        invalidRollHtml,
+      );
+      expect(outcome.status, NithScrapeStatus.notFound);
+      expect(outcome.message, NithResultScraper.invalidRollNumberMessage);
+
+      final noteOnly = NithResultScraper.parseResultPage(
+        '24BCS999',
+        '<html><body><div>Note: Try Again with Correct Roll Number</div></body></html>',
+      );
+      expect(noteOnly.status, NithScrapeStatus.notFound);
+      expect(noteOnly.message, NithResultScraper.invalidRollNumberMessage);
+
+      final inCommentOnly = NithResultScraper.parseResultPage(
+        '24BCS001',
+        '<!-- Kindly Check the Roll Number. -->$_sampleResultOneSemHtml',
+      );
+      expect(inCommentOnly.status, NithScrapeStatus.found);
+    });
+
+    test('fetchResult preserves Kindly check message across candidate folders', () async {
+      final mockClient = MockClient((request) async {
+        if (request.url.path.startsWith('/scheme24/')) {
+          if (request.method == 'GET') {
+            return http.Response(_sampleIndexHtml, 200);
+          }
+          return http.Response(
+            '<html><body><p>Kindly Check the Roll Number.</p>'
+            '<p>Note: <font color="red">Try Again with Correct Roll Number</font></p>'
+            '</body></html>',
+            200,
+          );
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final outcome = await NithResultScraper.fetchResult(
+        '24bcs999',
+        '24',
+        client: mockClient,
+      );
+
+      expect(outcome.status, NithScrapeStatus.notFound);
+      expect(outcome.message, NithResultScraper.invalidRollNumberMessage);
+    });
+
+    test('fetchResult prefers Kindly check message over generic notFound from earlier folder', () async {
+      final mockClient = MockClient((request) async {
+        if (request.url.path.startsWith('/scheme24/')) {
+          if (request.method == 'GET') {
+            return http.Response(_sampleIndexHtml, 200);
+          }
+          return http.Response('<p>Roll number Problem</p>', 200);
+        }
+        if (request.url.path.startsWith('/dualdegree24/')) {
+          if (request.method == 'GET') {
+            return http.Response(_sampleIndexHtml, 200);
+          }
+          return http.Response('<p>Kindly Check the Roll Number.</p>', 200);
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final outcome = await NithResultScraper.fetchResult(
+        '24bcs999',
+        '24',
+        client: mockClient,
+      );
+
+      expect(outcome.status, NithScrapeStatus.notFound);
+      expect(outcome.message, NithResultScraper.invalidRollNumberMessage);
     });
 
     test('hasResultChanged ignores subject ordering differences from DB', () {
@@ -478,6 +566,52 @@ void main() {
         expect(find.text('Result Analytics'), findsNothing);
         expect(
           find.text('No result found on NITH portal for 24BCS999.'),
+          findsOneWidget,
+        );
+        expect(find.text('Visit Portal'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'CollegeInfoScreen shows Kindly check message without opening WebView when portal returns invalid roll HTML',
+      (tester) async {
+        ResultApiService.testCheckCacheOverride = (_) async =>
+            const ResultApiResponse(cached: false, source: 'NITH');
+        NithResultScraper.testClientFactory = () => MockClient((request) async {
+          if (request.url.path.startsWith('/scheme24/')) {
+            if (request.method == 'GET') {
+              return http.Response(_sampleIndexHtml, 200);
+            }
+            return http.Response(
+              '<html><body><p>Kindly Check the Roll Number.</p>'
+              '<p>Note: <font color="red">Try Again with Correct Roll Number</font></p>'
+              '</body></html>',
+              200,
+            );
+          }
+          return http.Response('Not found', 404);
+        });
+
+        await tester.pumpWidget(const MaterialApp(home: CollegeInfoScreen()));
+
+        await tester.tap(find.text('NIT Hamirpur'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Result'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField), '24BCS999');
+        await tester.tap(find.text('View result'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Result Analytics'), findsNothing);
+        expect(find.text('24 batch result'), findsNothing);
+        expect(
+          find.text('Could not auto-scan result; opening official NITH portal.'),
+          findsNothing,
+        );
+        expect(
+          find.text(NithResultScraper.invalidRollNumberMessage),
           findsOneWidget,
         );
         expect(find.text('Visit Portal'), findsOneWidget);

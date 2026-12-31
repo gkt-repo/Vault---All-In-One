@@ -185,7 +185,7 @@ void main() {
   );
 
   testWidgets(
-    'tapping Year Rank opens year-wise leaderboard showing branch subtitles and branch search',
+    'tapping Year Rank opens programme-scoped year leaderboard showing branch subtitles and branch search',
     (tester) async {
       RankingListScope? requestedScope;
       String? requestedBranch;
@@ -205,6 +205,7 @@ void main() {
           data: RankingsListData(
             scope: RankingListScope.year,
             batch: '24',
+            programme: 'B.Tech, Dual Degree & B.Arch',
             total: 2,
             entries: [
               RankingEntry(
@@ -248,10 +249,10 @@ void main() {
 
       expect(requestedScope, RankingListScope.year);
       expect(requestedBranch, isNull);
-      expect(requestedProgramme, isNull);
+      expect(requestedProgramme, 'B.Tech');
 
       expect(find.text('Year Rankings'), findsOneWidget);
-      expect(find.text('Batch 2024 • All branches'), findsOneWidget);
+      expect(find.text('B.Tech, Dual Degree & B.Arch • Batch 2024'), findsOneWidget);
       expect(
         find.text('Electronics & Communication Engineering • B.Tech'),
         findsOneWidget,
@@ -262,6 +263,80 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Meera Nair'), findsOneWidget);
       expect(find.text('Aarav Sharma'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Year Rank keeps M.Tech separate from B.Tech and omits programme label for older unfiltered responses',
+    (tester) async {
+      String? requestedProgramme;
+      var callCount = 0;
+
+      const mtechStudent = CachedStudentResult(
+        rollNo: '26MCS001',
+        name: 'Aditya Singh',
+        branch: 'Computer Science & Engineering',
+        programme: 'M.Tech',
+        batch: '26',
+        latestSemester: 1,
+        cgpa: 9.09,
+        sgpa: 9.09,
+        rankings: ResultRanking(branchRank: 1, yearRank: 2),
+        semesterResults: [],
+      );
+
+      ResultApiService.testFetchRankingsOverride = ({
+        required scope,
+        required batch,
+        branch,
+        programme,
+      }) async {
+        requestedProgramme = programme;
+        callCount++;
+        return RankingsLookupResult(
+          status: RankingsLookupStatus.ok,
+          data: RankingsListData(
+            scope: RankingListScope.year,
+            batch: '26',
+            programme: callCount == 1 ? 'M.Tech' : null,
+            total: 1,
+            entries: const [
+              RankingEntry(
+                rank: 2,
+                rollNo: '26MCS001',
+                name: 'Aditya Singh',
+                branch: 'Computer Science & Engineering',
+                programme: 'M.Tech',
+                latestSemester: 1,
+                cgpa: 9.09,
+                sgpa: 9.09,
+              ),
+            ],
+          ),
+        );
+      };
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ResultScreen(
+            resultData: mtechStudent,
+            year: '26',
+            officialUrl: 'http://results.nith.ac.in/',
+            checkUpdatesOnOpen: false,
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Year Rank'));
+      await tester.pumpAndSettle();
+
+      expect(requestedProgramme, 'M.Tech');
+      expect(find.text('M.Tech • Batch 2026'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Refresh rankings'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Batch 2026 • All branches'), findsOneWidget);
     },
   );
 

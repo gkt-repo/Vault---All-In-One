@@ -13,7 +13,11 @@
 import prisma from '../../config/database';
 import { CacheResultDto } from './result.dto';
 import { RankingEntry, StudentWithDetails } from './result.types';
-import { normalizeBranchName, parseRollNumber } from '../../utils/rollNumber';
+import {
+  isUgYearRankProgramme,
+  normalizeBranchName,
+  parseRollNumber,
+} from '../../utils/rollNumber';
 
 // ─── Raw SQL result row shape ─────────────────────────────────────────────────
 
@@ -37,7 +41,7 @@ interface RankingListRow {
 
 export type FindRankingsParams =
   | { scope: 'branch'; batch: string; branch: string; programme: string }
-  | { scope: 'year'; batch: string };
+  | { scope: 'year'; batch: string; programme?: string };
 
 const MAX_RANKINGS_ROWS = 5000;
 
@@ -69,8 +73,10 @@ export const resultRepository = {
     if (!student) return null;
 
     // Two rankings only:
-    //   branch_rank → within the same batch + branch + programme (keeps B.Tech & Dual Degree separate)
-    //   year_rank   → within the same batch year across all branches & programmes
+    //   branch_rank → within the same batch + branch + programme (keeps B.Tech, M.Tech & Dual Degree separate)
+    //   year_rank   → within the same batch + year-rank cohort across all branches
+    //                 (B.Tech, Dual Degree & B.Arch share the UG cohort; M.Tech and other
+    //                 programmes stay separate)
     //
     // IMPORTANT: Window functions are evaluated AFTER the WHERE clause in PostgreSQL.
     // Wrapping in a subquery ensures RANK() runs over ALL students first, then
@@ -81,7 +87,15 @@ export const resultRepository = {
         SELECT
           roll_no,
           RANK() OVER(PARTITION BY branch, batch, programme ORDER BY cgpa DESC) AS branch_rank,
-          RANK() OVER(PARTITION BY batch                    ORDER BY cgpa DESC) AS year_rank
+          RANK() OVER(
+            PARTITION BY
+              batch,
+              CASE
+                WHEN programme IN ('B.Tech', 'Dual Degree', 'B.Arch') THEN 'UG'
+                ELSE programme
+              END
+            ORDER BY cgpa DESC
+          ) AS year_rank
         FROM students
       ) AS ranked
       WHERE roll_no = ${rollNo}
@@ -309,7 +323,9 @@ export const resultRepository = {
    *
    * Matches the exact partition definitions used in findByRollNo:
    *   • branch → batch + branch + programme
-   *   • year   → batch across all branches & programmes
+   *   • year   → batch + year-rank cohort (B.Tech, Dual Degree & B.Arch share
+   *              the UG cohort; M.Tech and other programmes stay separate;
+   *              omitting programme returns the full batch for older app builds)
    */
   async findRankings(
     params: FindRankingsParams,
@@ -334,22 +350,58 @@ export const resultRepository = {
             ORDER BY cgpa DESC, roll_no ASC
             LIMIT ${MAX_RANKINGS_ROWS}
           `
-        : await prisma.$queryRaw<RankingListRow[]>`
-            SELECT
-              RANK() OVER (ORDER BY cgpa DESC) AS rank,
-              COUNT(*) OVER () AS total_count,
-              roll_no,
-              name,
-              branch,
-              programme,
-              latest_semester,
-              cgpa,
-              sgpa
-            FROM students
-            WHERE batch = ${params.batch}
-            ORDER BY cgpa DESC, roll_no ASC
-            LIMIT ${MAX_RANKINGS_ROWS}
-          `;
+        : params.programme
+          ? isUgYearRankProgramme(params.programme)
+            ? await prisma.$queryRaw<RankingListRow[]>`
+                SELECT
+                  RANK() OVER (ORDER BY cgpa DESC) AS rank,
+                  COUNT(*) OVER () AS total_count,
+                  roll_no,
+                  name,
+                  branch,
+                  programme,
+                  latest_semester,
+                  cgpa,
+                  sgpa
+                FROM students
+                WHERE batch = ${params.batch}
+                  AND programme IN ('B.Tech', 'Dual Degree', 'B.Arch')
+                ORDER BY cgpa DESC, roll_no ASC
+                LIMIT ${MAX_RANKINGS_ROWS}
+              `
+            : await prisma.$queryRaw<RankingListRow[]>`
+                SELECT
+                  RANK() OVER (ORDER BY cgpa DESC) AS rank,
+                  COUNT(*) OVER () AS total_count,
+                  roll_no,
+                  name,
+                  branch,
+                  programme,
+                  latest_semester,
+                  cgpa,
+                  sgpa
+                FROM students
+                WHERE batch = ${params.batch}
+                  AND programme = ${params.programme}
+                ORDER BY cgpa DESC, roll_no ASC
+                LIMIT ${MAX_RANKINGS_ROWS}
+              `
+          : await prisma.$queryRaw<RankingListRow[]>`
+              SELECT
+                RANK() OVER (ORDER BY cgpa DESC) AS rank,
+                COUNT(*) OVER () AS total_count,
+                roll_no,
+                name,
+                branch,
+                programme,
+                latest_semester,
+                cgpa,
+                sgpa
+              FROM students
+              WHERE batch = ${params.batch}
+              ORDER BY cgpa DESC, roll_no ASC
+              LIMIT ${MAX_RANKINGS_ROWS}
+            `;
 
     const total = rows.length > 0 ? Number(rows[0].total_count) : 0;
     const entries: RankingEntry[] = rows.map((row) => ({
