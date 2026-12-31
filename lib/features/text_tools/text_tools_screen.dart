@@ -410,6 +410,8 @@ class _TextToolsScreenState extends State<TextToolsScreen>
                           ..showSnackBar(
                             SnackBar(
                               content: const Text('Clip deleted'),
+                              duration: const Duration(seconds: 5),
+                              persist: false,
                               action: SnackBarAction(
                                 label: 'Undo',
                                 onPressed: () async {

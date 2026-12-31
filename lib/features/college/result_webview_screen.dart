@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import '../../core/theme/app_theme.dart';
+import 'nith_result_scraper.dart';
 import 'result_api_service.dart';
 class ResultWebViewScreen extends StatefulWidget {
   final String rollNumber;
@@ -31,6 +33,7 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
   bool _cached = false; // prevents duplicate submissions per WebView session
   bool _submitting = false;
   bool _submittedToCache = false;
+  bool _handledInvalidRoll = false;
 
   @override
   void dispose() {
@@ -46,10 +49,17 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
       ..addJavaScriptChannel(
         'ResultExtractor',
         onMessageReceived: (message) async {
-          if (_submitting || _cached) return;
-          _submitting = true;
+          if (_handledInvalidRoll) return;
+          var acquiredSubmitLock = false;
           try {
             final data = jsonDecode(message.message) as Map<String, dynamic>;
+            if (data['status'] == 'invalid_roll') {
+              _handleInvalidRoll();
+              return;
+            }
+            if (_submitting || _cached) return;
+            _submitting = true;
+            acquiredSubmitLock = true;
             data['rollNo'] = widget.rollNumber;
             final ok = await ResultApiService.submitToCache(data);
             if (ok) {
@@ -66,7 +76,7 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
             if (mounted) setState(() => _cached = false);
             debugPrint('ResultExtractor decode error: $e');
           } finally {
-            _submitting = false;
+            if (acquiredSubmitLock) _submitting = false;
           }
         },
       )
@@ -76,12 +86,13 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
             if (mounted) setState(() => _progress = progress);
           },
           onPageFinished: (_) async {
-            if (_cached) return; // already submitted this session
+            if (_cached || _handledInvalidRoll) return; // already handled this session
             await _chooseYearLink();
+            if (!mounted || _handledInvalidRoll) return;
             // Give the page a moment to render the result table after form submission
             _extractTimer?.cancel();
             _extractTimer = Timer(const Duration(milliseconds: 1500), () {
-              if (mounted && !_cached) {
+              if (mounted && !_cached && !_handledInvalidRoll) {
                 unawaited(_extractAndCache());
               }
             });
@@ -91,6 +102,37 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
       ..loadRequest(Uri.parse(widget.initialUrl));
   }
 
+  void _handleInvalidRoll() {
+    if (_handledInvalidRoll || !mounted) return;
+    _handledInvalidRoll = true;
+    _extractTimer?.cancel();
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
+            side: BorderSide(
+              color: Theme.of(dialogContext).colorScheme.outlineVariant,
+            ),
+          ),
+          title: const Text('Invalid roll number'),
+          content: const Text(NithResultScraper.invalidRollNumberMessage),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Okay'),
+            ),
+          ],
+        ),
+      ).whenComplete(() {
+        if (mounted) {
+          Navigator.of(context).pop(_submittedToCache);
+        }
+      }),
+    );
+  }
+
   Future<void> _chooseYearLink() async {
     final yearJs = jsonEncode(widget.year);
     final rollJs = jsonEncode(widget.rollNumber);
@@ -98,6 +140,15 @@ class _ResultWebViewScreenState extends State<ResultWebViewScreen> {
     // first lets the portal display the correct result form for this batch.
     await _controller.runJavaScript('''
       (() => {
+        const pageText = ((document.title || '') + ' ' + (document.body?.innerText || ''))
+          .replace(/\\s+/g, ' ')
+          .toLowerCase();
+        if (pageText.includes('kindly check the roll number') ||
+            pageText.includes('try again with correct roll number') ||
+            pageText.includes('roll number problem')) {
+          ResultExtractor.postMessage(JSON.stringify({status: 'invalid_roll'}));
+          return;
+        }
         const wanted = ('start from ' + $yearJs).toLowerCase();
         const link = [...document.querySelectorAll('a')].find(a =>
           a.innerText.toLowerCase().replace(/\\s+/g, ' ').includes(wanted));

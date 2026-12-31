@@ -304,6 +304,41 @@ void main() {
   );
 
   testWidgets(
+    'Undo snackbar auto-dismisses after 5 seconds',
+    (tester) async {
+      final (:provider, :settings) = await _makeProviders(subjectCount: 2);
+      addTearDown(provider.dispose);
+      addTearDown(settings.dispose);
+
+      await _pumpScreen(
+        tester,
+        provider: provider,
+        settings: settings,
+        size: const Size(390, 844),
+      );
+
+      await tester.tap(find.text('All Subjects'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SnackBar), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 4));
+      expect(find.byType(SnackBar), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+    },
+  );
+
+  testWidgets(
     'All Subjects tab uses v3.0.0 CircleAvatar cards, overall card, and 3-dot Edit/Delete menu',
     (tester) async {
       final (:provider, :settings) = await _makeProviders(subjectCount: 3);

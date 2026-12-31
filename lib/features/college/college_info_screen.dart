@@ -71,9 +71,10 @@ class _CollegeInfoScreenState extends State<CollegeInfoScreen> {
   Future<void> _checkResult() async {
     final result = resolveNithResult(_rollNumber.text);
     if (result.status == ResultLookupStatus.invalidRollNumber) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(result.message)));
+      await _showResultErrorDialog(
+        title: 'Invalid roll number',
+        message: result.message,
+      );
       return;
     }
     if (!mounted) return;
@@ -174,28 +175,26 @@ class _CollegeInfoScreenState extends State<CollegeInfoScreen> {
       dismissDialog();
 
       if (scrape.status == NithScrapeStatus.notFound) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              scrape.message ??
-                  'No result found on NITH portal for ${result.rollNumber}.',
-            ),
-            action: SnackBarAction(
-              label: 'Visit Portal',
-              onPressed: () {
-                if (!mounted) return;
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => ResultWebViewScreen(
-                      rollNumber: result.rollNumber,
-                      year: result.year,
-                      initialUrl: result.officialUrl,
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
+        final message =
+            scrape.message ??
+            'No result found on NITH portal for ${result.rollNumber}.';
+        await _showResultErrorDialog(
+          title: message == NithResultScraper.invalidRollNumberMessage
+              ? 'Invalid roll number'
+              : 'Result not found',
+          message: message,
+          onVisitPortal: () {
+            if (!mounted) return;
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => ResultWebViewScreen(
+                  rollNumber: result.rollNumber,
+                  year: result.year,
+                  initialUrl: result.officialUrl,
+                ),
+              ),
+            );
+          },
         );
         return;
       }
@@ -219,6 +218,41 @@ class _CollegeInfoScreenState extends State<CollegeInfoScreen> {
     } finally {
       dismissDialog();
     }
+  }
+
+  Future<void> _showResultErrorDialog({
+    required String title,
+    required String message,
+    VoidCallback? onVisitPortal,
+  }) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
+          side: BorderSide(
+            color: Theme.of(dialogContext).colorScheme.outlineVariant,
+          ),
+        ),
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          if (onVisitPortal != null)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(dialogContext);
+                onVisitPortal();
+              },
+              child: const Text('Visit Portal'),
+            ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Okay'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _showResultDialog() async {

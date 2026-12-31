@@ -264,6 +264,8 @@ class _StudyScreenState extends State<StudyScreen> {
                       ..hideCurrentSnackBar()
                       ..showSnackBar(SnackBar(
                         content: const Text('Slot deleted'),
+                        duration: const Duration(seconds: 5),
+                        persist: false,
                         action: SnackBarAction(
                           label: 'Undo',
                           onPressed: () async {
@@ -320,6 +322,8 @@ class _StudyScreenState extends State<StudyScreen> {
                       ..hideCurrentSnackBar()
                       ..showSnackBar(SnackBar(
                         content: Text('"${r.topic}" deleted'),
+                        duration: const Duration(seconds: 5),
+                        persist: false,
                         action: SnackBarAction(
                           label: 'Undo',
                           onPressed: () async {

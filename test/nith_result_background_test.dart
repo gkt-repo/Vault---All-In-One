@@ -297,6 +297,101 @@ void main() {
       expect(outcome.message, NithResultScraper.invalidRollNumberMessage);
     });
 
+    test('fetchResult follows 302 POST redirect to rnf.asp and merges cookies', () async {
+      final seenRequests = <String>[];
+      String? redirectCookie;
+      String? redirectReferer;
+
+      final mockClient = MockClient((request) async {
+        seenRequests.add('${request.method} ${request.url.path}');
+        if (request.url.path == '/scheme24/studentresult/index.asp' &&
+            request.method == 'GET') {
+          return http.Response(
+            _sampleIndexHtml,
+            200,
+            headers: {'set-cookie': 'ASPSESSIONID=FIRST; path=/'},
+          );
+        }
+        if (request.url.path == '/scheme24/studentresult/result.asp' &&
+            request.method == 'POST') {
+          return http.Response(
+            '',
+            302,
+            headers: {
+              'location': '../rnf.asp',
+              'set-cookie': 'TOKEN=SECOND; path=/; secure',
+            },
+          );
+        }
+        if (request.url.path == '/scheme24/rnf.asp' &&
+            request.method == 'GET') {
+          redirectCookie = request.headers['cookie'];
+          redirectReferer = request.headers['referer'];
+          return http.Response(
+            '<html><body>'
+            '<p>Roll number Problem</p>'
+            '<h2>Nindly Check the Roll Number.</h2>'
+            '<p>Note: Try Again with Correct Roll Number</p>'
+            '</body></html>',
+            200,
+          );
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final outcome = await NithResultScraper.fetchResult(
+        '24bcs999',
+        '24',
+        client: mockClient,
+      );
+
+      expect(outcome.status, NithScrapeStatus.notFound);
+      expect(outcome.message, NithResultScraper.invalidRollNumberMessage);
+      expect(seenRequests, [
+        'GET /scheme24/studentresult/index.asp',
+        'POST /scheme24/studentresult/result.asp',
+        'GET /scheme24/rnf.asp',
+        'GET /dualdegree24/studentresult/index.asp',
+      ]);
+      expect(redirectCookie, 'ASPSESSIONID=FIRST; TOKEN=SECOND');
+      expect(
+        redirectReferer,
+        'http://results.nith.ac.in/scheme24/studentresult/result.asp',
+      );
+    });
+
+    test('fetchResult does not follow off-host POST redirects', () async {
+      var followedExternal = false;
+      final mockClient = MockClient((request) async {
+        if (request.url.host != 'results.nith.ac.in') {
+          followedExternal = true;
+          return http.Response('unexpected', 200);
+        }
+        if (request.url.path == '/scheme24/studentresult/index.asp' &&
+            request.method == 'GET') {
+          return http.Response(_sampleIndexHtml, 200);
+        }
+        if (request.url.path == '/scheme24/studentresult/result.asp' &&
+            request.method == 'POST') {
+          return http.Response(
+            '',
+            302,
+            headers: {'location': 'http://example.com/rnf.asp'},
+          );
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final outcome = await NithResultScraper.fetchResult(
+        '24bcs999',
+        '24',
+        client: mockClient,
+      );
+
+      expect(followedExternal, isFalse);
+      expect(outcome.status, NithScrapeStatus.networkError);
+    });
+
     test('hasResultChanged ignores subject ordering differences from DB', () {
       final parsed = NithResultScraper.parseResultPage(
         '24BCS001',
@@ -568,7 +663,47 @@ void main() {
           find.text('No result found on NITH portal for 24BCS999.'),
           findsOneWidget,
         );
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(find.byType(SnackBar), findsNothing);
         expect(find.text('Visit Portal'), findsOneWidget);
+        expect(find.text('Okay'), findsOneWidget);
+
+        await tester.pump(const Duration(seconds: 10));
+        expect(find.byType(AlertDialog), findsOneWidget);
+
+        await tester.tap(find.text('Okay'));
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'CollegeInfoScreen shows centered persistent error dialog with Okay on invalid roll format',
+      (tester) async {
+        await tester.pumpWidget(const MaterialApp(home: CollegeInfoScreen()));
+
+        await tester.tap(find.text('Result'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField), 'BAD');
+        await tester.tap(find.text('View result'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(find.byType(SnackBar), findsNothing);
+        expect(
+          find.text('Enter a valid NIT Hamirpur roll number to continue.'),
+          findsOneWidget,
+        );
+        expect(find.text('Okay'), findsOneWidget);
+        expect(find.text('Visit Portal'), findsNothing);
+
+        await tester.pump(const Duration(seconds: 10));
+        expect(find.byType(AlertDialog), findsOneWidget);
+
+        await tester.tap(find.text('Okay'));
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsNothing);
       },
     );
 
@@ -586,6 +721,57 @@ void main() {
               '<html><body><p>Kindly Check the Roll Number.</p>'
               '<p>Note: <font color="red">Try Again with Correct Roll Number</font></p>'
               '</body></html>',
+              200,
+            );
+          }
+          return http.Response('Not found', 404);
+        });
+
+        await tester.pumpWidget(const MaterialApp(home: CollegeInfoScreen()));
+
+        await tester.tap(find.text('NIT Hamirpur'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Result'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField), '24BCS999');
+        await tester.tap(find.text('View result'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Result Analytics'), findsNothing);
+        expect(find.text('24 batch result'), findsNothing);
+        expect(
+          find.text('Could not auto-scan result; opening official NITH portal.'),
+          findsNothing,
+        );
+        expect(
+          find.text(NithResultScraper.invalidRollNumberMessage),
+          findsOneWidget,
+        );
+        expect(find.text('Visit Portal'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'CollegeInfoScreen shows Kindly check message without opening WebView on 302 redirect to rnf.asp',
+      (tester) async {
+        ResultApiService.testCheckCacheOverride = (_) async =>
+            const ResultApiResponse(cached: false, source: 'NITH');
+        NithResultScraper.testClientFactory = () => MockClient((request) async {
+          if (request.url.path == '/scheme24/studentresult/index.asp' &&
+              request.method == 'GET') {
+            return http.Response(_sampleIndexHtml, 200);
+          }
+          if (request.url.path == '/scheme24/studentresult/result.asp' &&
+              request.method == 'POST') {
+            return http.Response('', 302, headers: {'location': '../rnf.asp'});
+          }
+          if (request.url.path == '/scheme24/rnf.asp' &&
+              request.method == 'GET') {
+            return http.Response(
+              '<html><body><h2>Kindly Check the Roll Number.</h2>'
+              '<p>Note: Try Again with Correct Roll Number</p></body></html>',
               200,
             );
           }

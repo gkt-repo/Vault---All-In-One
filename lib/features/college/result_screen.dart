@@ -142,6 +142,8 @@ class _ResultScreenState extends State<ResultScreen> {
               content: Text(
                 outcome.message ?? 'Could not refresh from NITH portal.',
               ),
+              duration: const Duration(seconds: 5),
+              persist: false,
               action: SnackBarAction(
                 label: 'Visit Portal',
                 onPressed: _openOfficialPortal,

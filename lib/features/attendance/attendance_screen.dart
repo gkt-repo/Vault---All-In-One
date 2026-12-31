@@ -1062,6 +1062,8 @@ abstract class _AttendanceViewHelper {
       ..showSnackBar(
         SnackBar(
           content: Text('Deleted "${s.name}"'),
+          duration: const Duration(seconds: 5),
+          persist: false,
           action: SnackBarAction(
             label: 'Undo',
             onPressed: () => p.restoreSubject(s, removedEntries),

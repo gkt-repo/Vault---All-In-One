@@ -206,6 +206,8 @@ class _TaskReminderScreenState extends State<TaskReminderScreen> {
       ..showSnackBar(
         SnackBar(
           content: Text('Deleted "${task.title}"'),
+          duration: const Duration(seconds: 5),
+          persist: false,
           action: SnackBarAction(
             label: 'Undo',
             onPressed: () async {

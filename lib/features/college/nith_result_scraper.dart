@@ -182,7 +182,7 @@ NithRollMeta inferNithRollMeta(String rawRollNo) {
 /// Fetches and parses NIT Hamirpur results directly over HTTP without a WebView.
 class NithResultScraper {
   static const String invalidRollNumberMessage =
-      'Kindly check the roll number.';
+      'Invalid roll number or roll number does not exist.';
   static const Duration _timeout = Duration(seconds: 12);
 
   @visibleForTesting
@@ -256,7 +256,7 @@ class NithResultScraper {
             continue;
           }
 
-          final cookies = _extractCookieHeader(indexResp.headers);
+          var cookies = _extractCookieHeader(indexResp.headers);
           final formFields = _extractFormFields(indexResp.body);
           formFields['RollNumber'] = normalizedRoll;
           formFields.putIfAbsent('B1', () => 'Submit');
@@ -276,7 +276,7 @@ class NithResultScraper {
             if (cookies.isNotEmpty) 'Cookie': cookies,
           };
 
-          final postResp = await httpClient
+          var resultResp = await httpClient
               .post(
                 postUri,
                 headers: postHeaders,
@@ -285,12 +285,40 @@ class NithResultScraper {
               )
               .timeout(_timeout);
 
-          if (postResp.statusCode != 200) {
+          // `dart:io` does not automatically follow 302 redirects on POST,
+          // and NITH's `result.asp` responds with `302 Location: ../rnf.asp`
+          // for invalid/missing roll numbers. Follow same-host GET redirects.
+          var currentUri = postUri;
+          for (
+            var hop = 0;
+            hop < 3 && _isRedirectStatus(resultResp.statusCode);
+            hop++
+          ) {
+            final location = resultResp.headers['location']?.trim();
+            if (location == null || location.isEmpty) break;
+            final nextUri = currentUri.resolve(location);
+            if ((nextUri.scheme != 'http' && nextUri.scheme != 'https') ||
+                nextUri.host.toLowerCase() != postUri.host.toLowerCase()) {
+              break;
+            }
+            cookies = _mergeCookieHeader(cookies, resultResp.headers);
+            final redirectHeaders = <String, String>{
+              'Referer': currentUri.toString(),
+              'User-Agent': 'Mozilla/5.0',
+              if (cookies.isNotEmpty) 'Cookie': cookies,
+            };
+            resultResp = await httpClient
+                .get(nextUri, headers: redirectHeaders)
+                .timeout(_timeout);
+            currentUri = nextUri;
+          }
+
+          if (resultResp.statusCode != 200) {
             sawNetworkError = true;
             continue;
           }
 
-          final outcome = parseResultPage(normalizedRoll, postResp.body);
+          final outcome = parseResultPage(normalizedRoll, resultResp.body);
           if (outcome.status == NithScrapeStatus.found) {
             return outcome;
           }
@@ -628,6 +656,31 @@ class NithResultScraper {
     final v = double.tryParse(matches.last.group(1) ?? '');
     if (v != null && v >= 0 && v <= 10) return v;
     return null;
+  }
+
+  static bool _isRedirectStatus(int statusCode) =>
+      statusCode == 301 || statusCode == 302 || statusCode == 303;
+
+  static String _mergeCookieHeader(
+    String existing,
+    Map<String, String> headers,
+  ) {
+    final incoming = _extractCookieHeader(headers);
+    if (incoming.isEmpty) return existing;
+    if (existing.isEmpty) return incoming;
+    final merged = <String, String>{};
+    for (final header in [existing, incoming]) {
+      for (final part in header.split(';')) {
+        final trimmed = part.trim();
+        final eq = trimmed.indexOf('=');
+        if (eq > 0) {
+          merged[trimmed.substring(0, eq).trim()] = trimmed
+              .substring(eq + 1)
+              .trim();
+        }
+      }
+    }
+    return merged.entries.map((e) => '${e.key}=${e.value}').join('; ');
   }
 
   static String _extractCookieHeader(Map<String, String> headers) {
