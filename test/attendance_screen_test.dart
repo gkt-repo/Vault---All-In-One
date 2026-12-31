@@ -185,7 +185,7 @@ void main() {
   );
 
   testWidgets(
-    'Today tab uses 14dp gap and fits 7 marked CircleAvatar cards without scrolling on 412x915',
+    'Today tab uses 12dp gap and fits 7 marked CircleAvatar cards without scrolling on 412x915',
     (tester) async {
       final (:provider, :settings) = await _makeProviders(subjectCount: 7);
       addTearDown(provider.dispose);
@@ -208,7 +208,24 @@ void main() {
       final second = tester.getRect(find.byKey(const ValueKey('s1')));
       final tabBarBottom = tester.getRect(find.byType(TabBar)).bottom;
       expect(first.top - tabBarBottom, 14.0);
-      expect(second.top - first.bottom, 14.0);
+      expect(second.top - first.bottom, 12.0);
+      final progressBottom = tester
+          .getRect(
+            find.descendant(
+              of: find.byKey(const ValueKey('s0')),
+              matching: find.byType(LinearProgressIndicator),
+            ),
+          )
+          .bottom;
+      final buttonsTop = tester
+          .getRect(
+            find.descendant(
+              of: find.byKey(const ValueKey('s0')),
+              matching: find.byType(Wrap),
+            ),
+          )
+          .top;
+      expect(buttonsTop - progressBottom, 10.0);
     },
   );
 

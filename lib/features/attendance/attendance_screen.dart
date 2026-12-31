@@ -441,7 +441,7 @@ class _SubjectList extends StatelessWidget {
           const SizedBox(height: 12),
         ],
         for (var i = 0; i < subjects.length; i++) ...[
-          if (i > 0) SizedBox(height: isToday ? 14 : 12),
+          if (i > 0) const SizedBox(height: 12),
           _subjectRow(context, provider, subjects[i]),
         ],
       ],
@@ -676,7 +676,7 @@ class _SubjectList extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 10),
                   Wrap(
                     spacing: 6,
                     runSpacing: 4,
