@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:reorderable_grid_view/reorderable_grid_view.dart'
     show ReorderableGridView;
 
+import '../../core/celebrations/celebration_overlay.dart';
 import '../../core/shortcuts/feature_shortcut_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/vault/vault_session.dart';
@@ -135,6 +136,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final dateLabel = DateFormat('EEEE, d MMM').format(DateTime.now());
+    final activeEvent = CelebrationScope.todayEventOf(context);
+    final badgeColor = activeEvent?.accentColor ?? scheme.primary;
+    final badgeIcon = activeEvent?.icon ?? Icons.apps_rounded;
+    final headerTitle = activeEvent?.title ?? 'CampusVault';
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 8, 10),
@@ -145,13 +150,13 @@ class _HomeScreenState extends State<HomeScreen> {
             width: 30,
             height: 30,
             decoration: BoxDecoration(
-              color: scheme.primary,
+              color: badgeColor,
               borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
             ),
             child: Icon(
-              Icons.apps_rounded,
+              badgeIcon,
               size: 18,
-              color: scheme.onPrimary,
+              color: activeEvent != null ? Colors.white : scheme.onPrimary,
             ),
           ),
           const SizedBox(width: 10),
@@ -160,11 +165,11 @@ class _HomeScreenState extends State<HomeScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'CampusVault',
+                  headerTitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.headlineSmall?.copyWith(
-                    fontSize: 20,
+                    fontSize: activeEvent != null ? 18 : 20,
                     fontWeight: FontWeight.w700,
                     letterSpacing: -0.4,
                     color: scheme.onSurface,

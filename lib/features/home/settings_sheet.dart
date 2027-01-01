@@ -200,6 +200,16 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               ),
               onTap: () => _pickCurrency(context, settings),
             ),
+            _settingsDivider(),
+            SwitchListTile(
+              secondary: const Icon(Icons.celebration_outlined),
+              title: const Text('Festival wishes'),
+              subtitle: const Text(
+                'Show celebratory background on special days',
+              ),
+              value: settings.festiveWishes,
+              onChanged: (value) => settings.festiveWishes = value,
+            ),
           ],
         ),
 

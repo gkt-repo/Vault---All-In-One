@@ -14,6 +14,7 @@ class SettingsProvider extends ChangeNotifier {
   static const _kCurrency = 'settings.currency';
   static const _kScreenshotProtection = 'settings.screenshotProtection';
   static const _kAttendanceReminder = 'settings.attendanceReminder';
+  static const _kFestiveWishes = 'settings.festiveWishes';
   static const _kCloudBackupSchedule = 'backup.cloudSchedule';
   static const _kLastCloudBackupMs = 'backup.lastCloudBackupMs';
   static const MethodChannel _screenChannel = MethodChannel(
@@ -97,6 +98,14 @@ class SettingsProvider extends ChangeNotifier {
 
   set attendanceReminder(bool value) {
     _prefs.setBool(_kAttendanceReminder, value);
+    notifyListeners();
+  }
+
+  /// Whether non-blocking festive wish animations play on special days (IST).
+  bool get festiveWishes => _prefs.getBool(_kFestiveWishes) ?? true;
+
+  set festiveWishes(bool value) {
+    _prefs.setBool(_kFestiveWishes, value);
     notifyListeners();
   }
 

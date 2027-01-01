@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:campus_vault/core/celebrations/celebration_registry.dart';
 import 'package:campus_vault/core/settings/settings_provider.dart';
 import 'package:campus_vault/core/vault/vault_manager.dart';
 import 'package:campus_vault/core/vault/vault_session.dart';
@@ -26,7 +27,9 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('CampusVault'), findsOneWidget);
+    final expectedTitle =
+        CelebrationRegistry.activeEvent()?.title ?? 'CampusVault';
+    expect(find.text(expectedTitle), findsOneWidget);
     expect(find.text('Login'), findsNothing);
     expect(find.text('Register new space'), findsNothing);
     expect(find.text('Continue as guest'), findsNothing);

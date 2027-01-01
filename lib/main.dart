@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/backup/auto_backup_manager.dart';
 import 'core/backup/cloud_backup_service.dart';
+import 'core/celebrations/celebration_overlay.dart';
 import 'core/notifications/notification_service.dart';
 import 'core/settings/settings_provider.dart';
 import 'core/shortcuts/feature_shortcut_controller.dart';
@@ -219,6 +220,10 @@ class _AllInOneAppState extends State<AllInOneApp> with WidgetsBindingObserver {
           darkTheme: AppTheme.dark(),
           themeMode: settings.themeMode,
           navigatorKey: _navigatorKey,
+          builder: (context, child) => CelebrationOverlay(
+            enabled: settings.festiveWishes,
+            child: child ?? const SizedBox.shrink(),
+          ),
           home: const HomeScreen(),
         ),
       ),
