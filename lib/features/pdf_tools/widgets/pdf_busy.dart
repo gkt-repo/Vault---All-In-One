@@ -46,7 +46,9 @@ Future<T?> runPdfTask<T>(
   }
   if (error != null) {
     if (context.mounted && messenger.mounted) {
-      messenger.showSnackBar(SnackBar(content: Text(error)));
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(error)));
     }
     return null;
   }

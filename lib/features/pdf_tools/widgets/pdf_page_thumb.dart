@@ -42,6 +42,7 @@ class _PdfPageThumbState extends State<PdfPageThumb> {
   static void clearCache() {
     _cache.clear();
     _cacheGeneration++;
+    PdfService.instance.clearRenderCache();
   }
 
   Uint8List? _bytes;
@@ -49,12 +50,12 @@ class _PdfPageThumbState extends State<PdfPageThumb> {
   int _requestId = 0;
 
   String get _key =>
-      '${widget.pdf.path}|${widget.pageIndex}|${widget.password}';
+      '${widget.pdf.path}|${widget.pageIndex}|${widget.password == null ? '0' : '1:${widget.password}'}';
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _load(fromLifecycle: true);
   }
 
   @override
@@ -68,18 +69,28 @@ class _PdfPageThumbState extends State<PdfPageThumb> {
         oldWidget.password != widget.password) {
       _bytes = null;
       _failed = false;
-      _load();
+      _load(fromLifecycle: true);
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool fromLifecycle = false}) async {
     final key = _key;
     final request = ++_requestId;
     final generation = _cacheGeneration;
     final cached = _cache[key];
     if (cached != null) {
-      setState(() => _bytes = cached);
+      if (fromLifecycle) {
+        _bytes = cached;
+      } else if (mounted) {
+        setState(() {
+          _bytes = cached;
+          _failed = false;
+        });
+      }
       return;
+    }
+    if (!fromLifecycle && mounted && _failed) {
+      setState(() => _failed = false);
     }
     try {
       final data = await PdfService.instance.renderPage(
@@ -89,9 +100,11 @@ class _PdfPageThumbState extends State<PdfPageThumb> {
         password: widget.password,
       );
       if (!mounted || request != _requestId) return;
-      if (generation == _cacheGeneration) _cache[key] = data;
-      if (_cache.length > _maxCacheEntries) {
-        _cache.remove(_cache.keys.first);
+      if (generation == _cacheGeneration) {
+        _cache[key] = data;
+        if (_cache.length > _maxCacheEntries) {
+          _cache.remove(_cache.keys.first);
+        }
       }
       if (mounted) setState(() => _bytes = data);
     } catch (_) {
@@ -104,10 +117,18 @@ class _PdfPageThumbState extends State<PdfPageThumb> {
     final scheme = Theme.of(context).colorScheme;
     Widget child;
     if (_failed) {
-      child = Icon(
-        Icons.broken_image_outlined,
-        color: scheme.onSurfaceVariant,
-        size: 32,
+      child = InkWell(
+        onTap: _load,
+        child: Tooltip(
+          message: 'Tap to retry',
+          child: Center(
+            child: Icon(
+              Icons.refresh_rounded,
+              color: scheme.onSurfaceVariant,
+              size: 28,
+            ),
+          ),
+        ),
       );
     } else if (_bytes == null) {
       child = const SizedBox(

@@ -1,7 +1,9 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import 'package:pdf_manipulator/pdf_manipulator.dart';
 
 import '../pdf_service.dart';
 import '../widgets/pdf_busy.dart';
@@ -56,9 +58,26 @@ class _MergeTabState extends State<_MergeTab> {
 
   Future<void> _merge() async {
     if (_files.length < 2) return;
+    final inputs = List.of(_files);
     final out = await runPdfTask(
       context,
-      () => PdfService.instance.merge(_files),
+      () async {
+        // Validate every file up front so errors identify which PDF failed.
+        for (final f in inputs) {
+          try {
+            await PdfService.instance.pageCount(f);
+          } on PdfPasswordRequired {
+            throw PdfEngineError(
+              '"${p.basename(f.path)}" is password-protected. Unlock it first.',
+            );
+          } on PdfCorrupted {
+            throw PdfEngineError(
+              '"${p.basename(f.path)}" is not a valid PDF.',
+            );
+          }
+        }
+        return PdfService.instance.merge(inputs);
+      },
       message: 'Merging…',
     );
     if (out != null && mounted) {
@@ -163,7 +182,14 @@ class _SplitTabState extends State<_SplitTab> {
       message: 'Opening…',
     );
     if (count == null || !mounted) return;
+    if (count == 0) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('This PDF has no pages.')));
+      return;
+    }
     setState(() {
+      if (_pdf?.path != file.path) _rangesCtrl.clear();
       _pdf = file;
       _pageCount = count;
     });
@@ -175,10 +201,24 @@ class _SplitTabState extends State<_SplitTab> {
     final messenger = ScaffoldMessenger.of(context);
 
     if (_mode == _SplitMode.ranges) {
-      final pages = PdfService.parsePageRanges(
+      final parsed = PdfService.parsePageRangesDetailed(
         _rangesCtrl.text,
         pageCount: _pageCount,
       );
+      if (parsed.invalidTokens.isNotEmpty ||
+          parsed.outOfRangeTokens.isNotEmpty) {
+        final problems = <String>[
+          if (parsed.invalidTokens.isNotEmpty)
+            'invalid: ${parsed.invalidTokens.join(', ')}',
+          if (parsed.outOfRangeTokens.isNotEmpty)
+            'out of range (1–$_pageCount): ${parsed.outOfRangeTokens.join(', ')}',
+        ];
+        messenger.showSnackBar(
+          SnackBar(content: Text('Check page numbers (${problems.join('; ')})')),
+        );
+        return;
+      }
+      final pages = parsed.pages;
       if (pages.isEmpty) {
         messenger.showSnackBar(
           const SnackBar(
@@ -278,6 +318,7 @@ class _SplitTabState extends State<_SplitTab> {
                   TextField(
                     controller: _everyCtrl,
                     keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     decoration: const InputDecoration(
                       labelText: 'Pages per file',
                       helperText: 'Splits into chunks of this many pages',

@@ -20,6 +20,7 @@ class _OrganizePagesScreenState extends State<OrganizePagesScreen> {
   File? _pdf;
   int _documentVersion = 0;
   List<_Page> _pages = [];
+  final List<({int index, _Page page})> _deleted = [];
 
   Future<void> _pick() async {
     final file = await runPdfTask(
@@ -34,6 +35,12 @@ class _OrganizePagesScreenState extends State<OrganizePagesScreen> {
       message: 'Opening…',
     );
     if (count == null || !mounted) return;
+    if (count == 0) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('This PDF has no pages.')));
+      return;
+    }
     // Drop cached thumbnails of the previously-open PDF so tiles don't show its
     // pages and its bitmaps aren't retained in memory.
     PdfPageThumb.clearCache();
@@ -41,13 +48,40 @@ class _OrganizePagesScreenState extends State<OrganizePagesScreen> {
       _documentVersion++;
       _pdf = file;
       _pages = [for (var i = 0; i < count; i++) _Page(i)];
+      _deleted.clear();
     });
   }
 
   void _reorder(int oldIndex, int newIndex) {
+    if (oldIndex == newIndex) return;
     setState(() {
       final item = _pages.removeAt(oldIndex);
       _pages.insert(newIndex, item);
+    });
+  }
+
+  void _deleteAt(int index) {
+    final removed = _pages[index];
+    setState(() {
+      _pages.removeAt(index);
+      _deleted.add((index: index, page: removed));
+    });
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('Removed page ${removed.original + 1}'),
+          action: SnackBarAction(label: 'Undo', onPressed: _undoDelete),
+        ),
+      );
+  }
+
+  void _undoDelete() {
+    if (_deleted.isEmpty || !mounted) return;
+    setState(() {
+      final entry = _deleted.removeLast();
+      final insertAt = entry.index.clamp(0, _pages.length);
+      _pages.insert(insertAt, entry.page);
     });
   }
 
@@ -79,6 +113,12 @@ class _OrganizePagesScreenState extends State<OrganizePagesScreen> {
       appBar: AppBar(
         title: const Text('Organize Pages'),
         actions: [
+          if (pdf != null && _deleted.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.undo_rounded),
+              tooltip: 'Undo delete',
+              onPressed: _undoDelete,
+            ),
           if (pdf != null && _pages.isNotEmpty)
             IconButton(
               icon: const Icon(Icons.save_alt_rounded),
@@ -96,8 +136,10 @@ class _OrganizePagesScreenState extends State<OrganizePagesScreen> {
           : _pages.isEmpty
           ? _PickPrompt(
               icon: Icons.dashboard_customize_rounded,
-              label: 'No pages left. Pick another PDF.',
+              label: 'No pages left.',
               onPick: _pick,
+              secondaryLabel: _deleted.isNotEmpty ? 'Restore last page' : null,
+              onSecondary: _deleted.isNotEmpty ? _undoDelete : null,
             )
           : Column(
               children: [
@@ -155,14 +197,19 @@ class _OrganizePagesScreenState extends State<OrganizePagesScreen> {
         ),
         const SizedBox(height: 2),
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('${i + 1}', style: Theme.of(context).textTheme.labelSmall),
+            Expanded(
+              child: Text(
+                page.original == i ? '${i + 1}' : '${i + 1} (${page.original + 1})',
+                style: Theme.of(context).textTheme.labelSmall,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
             IconButton(
               visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(),
-              icon: const Icon(Icons.rotate_right, size: 20),
+              padding: const EdgeInsets.all(4),
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              icon: const Icon(Icons.rotate_right, size: 19),
               tooltip: 'Rotate',
               onPressed: () => setState(
                 () => page.quarterTurns = (page.quarterTurns + 1) % 4,
@@ -170,11 +217,11 @@ class _OrganizePagesScreenState extends State<OrganizePagesScreen> {
             ),
             IconButton(
               visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(),
-              icon: const Icon(Icons.delete_outline, size: 20),
+              padding: const EdgeInsets.all(4),
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              icon: const Icon(Icons.delete_outline, size: 19),
               tooltip: 'Delete',
-              onPressed: () => setState(() => _pages.removeAt(i)),
+              onPressed: () => _deleteAt(i),
             ),
           ],
         ),
@@ -193,10 +240,14 @@ class _PickPrompt extends StatelessWidget {
   final IconData icon;
   final String label;
   final VoidCallback onPick;
+  final String? secondaryLabel;
+  final VoidCallback? onSecondary;
   const _PickPrompt({
     required this.icon,
     required this.label,
     required this.onPick,
+    this.secondaryLabel,
+    this.onSecondary,
   });
 
   @override
@@ -215,6 +266,14 @@ class _PickPrompt extends StatelessWidget {
             icon: const Icon(Icons.upload_file),
             label: const Text('Pick PDF'),
           ),
+          if (secondaryLabel != null && onSecondary != null) ...[
+            const SizedBox(height: 8),
+            TextButton.icon(
+              onPressed: onSecondary,
+              icon: const Icon(Icons.undo_rounded),
+              label: Text(secondaryLabel!),
+            ),
+          ],
         ],
       ),
     );

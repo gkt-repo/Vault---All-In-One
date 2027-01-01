@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:pdf_manipulator/pdf_manipulator.dart'
     show PdfPageInfo, PdfRect, SearchResult;
 
+import '../pdf_font_registry.dart';
 import '../pdf_service.dart';
 import '../widgets/pdf_busy.dart';
 import '../widgets/pdf_result.dart';
@@ -49,6 +50,7 @@ class AddedTextElement {
     required this.isBold,
     required this.isItalic,
     this.opacity = 1.0,
+    this.alignment = TextAlign.left,
   });
 
   final String id;
@@ -61,6 +63,13 @@ class AddedTextElement {
   bool isBold;
   bool isItalic;
   double opacity;
+  TextAlign alignment;
+}
+
+class _ReplacementRecord {
+  _ReplacementRecord({required this.originalRun, required this.element});
+  final PdfTextRun originalRun;
+  final AddedTextElement element;
 }
 
 class _EditorSnapshot {
@@ -74,7 +83,7 @@ class _EditorSnapshot {
   final File? file;
   final Map<int, List<DrawingStroke>> strokes;
   final Map<int, List<AddedTextElement>> texts;
-  final Map<String, AddedTextElement> replacements;
+  final Map<String, _ReplacementRecord> replacements;
   final int pageIndex;
 }
 
@@ -98,6 +107,7 @@ AddedTextElement _copyText(AddedTextElement e) => AddedTextElement(
   isBold: e.isBold,
   isItalic: e.isItalic,
   opacity: e.opacity,
+  alignment: e.alignment,
 );
 
 // ---------------------------------------------------------------------------
@@ -124,18 +134,20 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
 
   // Caches
   final Map<int, Uint8List> _images = {};
-  final Map<int, List<SearchResult>> _lines = {};
+  final Map<int, List<PdfTextRun>> _wordRuns = {};
+  final Map<int, List<PdfTextRun>> _lineRuns = {};
   final Set<int> _loading = {};
   final Set<int> _failed = {};
 
   // Active Editor Settings
   EditorMode _activeMode = EditorMode.selectText;
+  bool _lineEditMode = false;
   BrushShape _brushShape = BrushShape.circle;
   double _brushSize = 16.0;
   Color _selectedColor = Colors.white; // Default for erase/paint
 
   // Typography Settings
-  String _selectedFontFamily = 'Roboto';
+  String _selectedFontFamily = PdfFontRegistry.defaultFamily;
   double _selectedFontSize = 18.0;
   bool _selectedIsBold = false;
   bool _selectedIsItalic = false;
@@ -149,7 +161,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
   // Per-page active drawing strokes & text elements
   final Map<int, List<DrawingStroke>> _pageStrokes = {};
   final Map<int, List<AddedTextElement>> _pageTextElements = {};
-  final Map<String, AddedTextElement> _replacements = {};
+  final Map<String, _ReplacementRecord> _replacements = {};
 
   final List<_EditorSnapshot> _undo = [];
   final List<_EditorSnapshot> _redo = [];
@@ -160,7 +172,12 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
   Offset? _rectEndPoint;
 
   bool _isSaving = false;
+  bool _openingEditDialog = false;
   int _fileGen = 0;
+
+  bool get _hasAnyPendingEdits =>
+      _pageStrokes.values.any((s) => s.isNotEmpty) ||
+      _pageTextElements.values.any((t) => t.isNotEmpty);
 
   // Preset Colors for Palette
   static const List<Color> _presetColors = [
@@ -208,6 +225,28 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
   // ---------------------------------------------------------------------------
 
   Future<void> _pick() async {
+    if (_file != null && (_hasAnyPendingEdits || _replacements.isNotEmpty)) {
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Discard unsaved edits?'),
+          content: const Text(
+            'Opening another PDF will discard your current edits unless you export first.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Discard'),
+            ),
+          ],
+        ),
+      );
+      if (discard != true || !mounted) return;
+    }
     final file = await runPdfTask(
       context,
       PdfService.instance.pickPdf,
@@ -228,7 +267,8 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
       _pages = pages;
       _pageIndex = 0;
       _images.clear();
-      _lines.clear();
+      _wordRuns.clear();
+      _lineRuns.clear();
       _loading.clear();
       _failed.clear();
       _pageStrokes.clear();
@@ -248,8 +288,8 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
     if (file == null || _loading.contains(index)) return;
 
     final needImage = !_images.containsKey(index);
-    final needLines = !_lines.containsKey(index);
-    if (!needImage && !needLines) return;
+    final needRuns = !_wordRuns.containsKey(index) || !_lineRuns.containsKey(index);
+    if (!needImage && !needRuns) return;
 
     _loading.add(index);
     try {
@@ -258,10 +298,13 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
           PdfService.instance.renderPage(file, index, maxSize: 1600)
         else
           Future.value(),
-        if (needLines)
+        if (needRuns)
           PdfService.instance
-              .detectPageLines(file, index)
-              .catchError((Object _) => <SearchResult>[])
+              .detectPageRuns(file, index)
+              .catchError(
+                (Object _) =>
+                    (words: <PdfTextRun>[], lines: <PdfTextRun>[]),
+              )
         else
           Future.value(),
       ]);
@@ -277,7 +320,12 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
             _images.remove(oldest);
           }
         }
-        if (needLines) _lines[index] = results[1] as List<SearchResult>;
+        if (needRuns) {
+          final parsed =
+              results[1] as ({List<PdfTextRun> words, List<PdfTextRun> lines});
+          _wordRuns[index] = parsed.words;
+          _lineRuns[index] = parsed.lines;
+        }
         _failed.remove(index);
       });
     } catch (_) {
@@ -329,7 +377,13 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
       for (final e in _pageTextElements.entries)
         e.key: e.value.map(_copyText).toList(),
     },
-    {for (final e in _replacements.entries) e.key: _copyText(e.value)},
+    {
+      for (final e in _replacements.entries)
+        e.key: _ReplacementRecord(
+          originalRun: e.value.originalRun,
+          element: _copyText(e.value.element),
+        ),
+    },
     _pageIndex,
   );
 
@@ -362,13 +416,17 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
         ..clear()
         ..addAll({
           for (final e in snapshot.replacements.entries)
-            e.key: _copyText(e.value),
+            e.key: _ReplacementRecord(
+              originalRun: e.value.originalRun,
+              element: _copyText(e.value.element),
+            ),
         });
       _selectedTextId = null;
       if (fileChanged) {
         _fileGen++;
         _images.clear();
-        _lines.clear();
+        _wordRuns.clear();
+        _lineRuns.clear();
         _loading.clear();
         _failed.clear();
       }
@@ -453,35 +511,64 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
   String _replacementKey(SearchResult match) =>
       '${match.page}:${match.rect.x}:${match.rect.y}:${match.rect.width}:${match.rect.height}';
 
-  Future<void> _editExistingLine(SearchResult match) async {
-    if (_isSaving) return;
+  Future<void> _editExistingLine(PdfTextRun run) async {
+    if (_isSaving || _openingEditDialog) return;
+    _openingEditDialog = true;
+    final match = run.match;
     final generation = _fileGen;
-    final existing = _replacements[_replacementKey(match)];
+    final existing = _replacements[_replacementKey(match)]?.element;
     final png = _images[match.page];
     final info = _pages?[match.page];
 
-    if (existing == null && png != null && info != null) {
-      final props = await PdfService.detectFontProperties(
-        png,
-        match.rect,
-        info,
-      );
-      if (mounted && generation == _fileGen && match.page == _pageIndex) {
-        setState(() {
-          _textBgColor = props.bg;
-          _textColor = props.fg;
-          _selectedFontSize = props.fontSize;
-          _selectedIsBold = props.isBold;
-        });
+    Color? detectedBg;
+    Color? detectedFg;
+    String? detectedFont;
+    double? detectedSize;
+    bool? detectedBold;
+    bool? detectedItalic;
+    try {
+      if (existing == null && png != null && info != null) {
+        final props = await PdfService.detectFontProperties(
+          png,
+          match.rect,
+          info,
+          run: run,
+        );
+        detectedBg = props.bg;
+        detectedFg = props.fg;
+        detectedFont = props.fontFamily;
+        detectedSize = props.fontSize;
+        detectedBold = props.isBold;
+        detectedItalic = props.isItalic;
       }
+    } finally {
+      _openingEditDialog = false;
     }
 
-    if (!mounted || generation != _fileGen || match.page != _pageIndex) return;
+    if (!mounted ||
+        generation != _fileGen ||
+        match.page != _pageIndex ||
+        _activeMode != EditorMode.selectText) {
+      return;
+    }
+    final detectedNote =
+        existing == null && run.fontName.isNotEmpty && detectedFont != null
+        ? 'Detected: ${PdfFontRegistry.stripSubsetPrefix(run.fontName)} → $detectedFont'
+        : null;
     _showTextEditDialog(
       initialText: existing?.text ?? match.text,
       element: existing,
       initialOpacity: 1.0,
-      title: 'Edit Text',
+      initialFg: detectedFg,
+      initialBg: detectedBg,
+      initialFontFamily: detectedFont,
+      initialFontSize: detectedSize,
+      initialIsBold: detectedBold,
+      initialIsItalic: detectedItalic,
+      initialAlignment: existing?.alignment ?? TextAlign.left,
+      detectedFontNote: detectedNote,
+      isReplacement: true,
+      title: run.isLine ? 'Edit Line' : 'Edit Text',
       onSave:
           (
             newText,
@@ -492,9 +579,10 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
             opacity,
             fgColor,
             bgColor,
+            alignment,
           ) async {
             await _applyTextReplacement(
-              match,
+              run,
               newText,
               fgColor,
               bgColor,
@@ -503,6 +591,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
               isBold: isBold,
               isItalic: isItalic,
               opacity: opacity,
+              alignment: alignment,
             );
           },
     );
@@ -520,8 +609,23 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
       initialOpacity: _selectedOpacity,
       title: 'Add New Text',
       onSave:
-          (newText, font, size, isBold, isItalic, opacity, fgColor, bgColor) {
-            if (newText.trim().isEmpty) return;
+          (
+            newText,
+            font,
+            size,
+            isBold,
+            isItalic,
+            opacity,
+            fgColor,
+            bgColor,
+            alignment,
+          ) {
+            if (newText.trim().isEmpty) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Enter some text first.')),
+              );
+              return;
+            }
             final newId = DateTime.now().microsecondsSinceEpoch.toString();
             final newElem = AddedTextElement(
               id: newId,
@@ -534,6 +638,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
               isBold: isBold,
               isItalic: isItalic,
               opacity: opacity,
+              alignment: alignment,
             );
             setState(() {
               _recordEdit();
@@ -551,6 +656,15 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
   void _showTextEditDialog({
     required String initialText,
     double initialOpacity = 1.0,
+    Color? initialFg,
+    Color? initialBg,
+    String? initialFontFamily,
+    double? initialFontSize,
+    bool? initialIsBold,
+    bool? initialIsItalic,
+    TextAlign initialAlignment = TextAlign.left,
+    String? detectedFontNote,
+    bool isReplacement = false,
     AddedTextElement? element,
     required String title,
     required Function(
@@ -562,16 +676,21 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
       double opacity,
       Color fgColor,
       Color bgColor,
+      TextAlign alignment,
     )
     onSave,
   }) {
-    String font = element?.fontFamily ?? _selectedFontFamily;
-    double size = element?.fontSize ?? _selectedFontSize;
-    bool bold = element?.isBold ?? _selectedIsBold;
-    bool italic = element?.isItalic ?? _selectedIsItalic;
+    String font = PdfFontRegistry.normalizeFamily(
+      element?.fontFamily ?? initialFontFamily ?? _selectedFontFamily,
+    );
+    double size = element?.fontSize ?? initialFontSize ?? _selectedFontSize;
+    bool bold = element?.isBold ?? initialIsBold ?? _selectedIsBold;
+    bool italic = element?.isItalic ?? initialIsItalic ?? _selectedIsItalic;
     double opacity = element?.opacity ?? initialOpacity;
-    Color fg = element?.color ?? _textColor;
-    Color bg = element?.bgColor ?? _textBgColor;
+    Color fg = element?.color ?? initialFg ?? _textColor;
+    Color bg = element?.bgColor ?? initialBg ?? _textBgColor;
+    TextAlign alignment = element?.alignment ?? initialAlignment;
+    String? sizeError;
 
     showModalBottomSheet(
       context: context,
@@ -579,7 +698,8 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
       showDragHandle: true,
       builder: (ctx) => _TextEditSheet(
         initialText: initialText,
-        builder: (ctx, controller) => StatefulBuilder(
+        initialSize: PdfFontRegistry.formatSize(size),
+        builder: (ctx, controller, sizeController) => StatefulBuilder(
           builder: (context, setModalState) => Padding(
             padding: EdgeInsets.only(
               left: 16,
@@ -592,14 +712,30 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(title, style: Theme.of(ctx).textTheme.titleMedium),
+                  if (detectedFontNote != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        detectedFontNote,
+                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: controller,
                     autofocus: true,
                     maxLines: 3,
                     minLines: 1,
+                    textAlign: alignment,
                     style: TextStyle(
                       fontFamily: font,
+                      fontFamilyFallback: const [
+                        'Carlito',
+                        'LiberationSans',
+                        'sans-serif',
+                      ],
                       fontSize: size.clamp(4.0, 36.0),
                       fontWeight: bold ? FontWeight.bold : FontWeight.normal,
                       fontStyle: italic ? FontStyle.italic : FontStyle.normal,
@@ -607,12 +743,32 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                     ),
                     decoration: InputDecoration(
                       border: const OutlineInputBorder(),
-                      filled: bg != Colors.transparent,
-                      fillColor: bg.withValues(alpha: bg.a * opacity),
+                      filled: true,
+                      // Replacement patches keep background opaque so old glyphs
+                      // never bleed through. When bg is transparent, show a
+                      // subtle contrasting backdrop inside the editor field so
+                      // black text in Dark Mode / white text in Light Mode
+                      // stays readable without altering the saved bgColor.
+                      fillColor: bg == Colors.transparent
+                          ? (fg.computeLuminance() > 0.55
+                                ? const Color(0xFF2B2B2B)
+                                : const Color(0xFFF5F5F5))
+                          : (isReplacement
+                                ? bg
+                                : bg.withValues(alpha: bg.a * opacity)),
                     ),
                   ),
+                  if (isReplacement && (opacity < 1 || bg == Colors.transparent))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        'Background stays opaque to cover the original text.',
+                        style: Theme.of(ctx).textTheme.bodySmall,
+                      ),
+                    ),
                   const SizedBox(height: 12),
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
                         child: DropdownButtonFormField<String>(
@@ -625,23 +781,16 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                               vertical: 4,
                             ),
                           ),
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'Roboto',
-                              child: Text(
-                                'Sans-Serif (Roboto)',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                          items: [
+                            for (final choice in PdfFontRegistry.choices)
+                              DropdownMenuItem(
+                                value: choice.family,
+                                child: Text(
+                                  choice.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                            ),
-                            DropdownMenuItem(
-                              value: 'serif',
-                              child: Text('Serif'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'monospace',
-                              child: Text('Monospace'),
-                            ),
                           ],
                           onChanged: (val) {
                             if (val != null) {
@@ -653,32 +802,59 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                       const SizedBox(width: 8),
                       SizedBox(
                         width: 110,
-                        child: Row(
-                          children: [
-                            const Text('Size: '),
-                            Expanded(
-                              child: TextFormField(
-                                initialValue: size.round().toString(),
-                                keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(
-                                  isDense: true,
-                                ),
-                                onChanged: (val) {
-                                  final parsed = double.tryParse(val);
-                                  if (parsed != null &&
-                                      parsed.isFinite &&
-                                      parsed >= 2 &&
-                                      parsed <= 120) {
-                                    setModalState(() => size = parsed);
-                                  }
-                                },
-                              ),
-                            ),
-                          ],
+                        child: TextField(
+                          controller: sizeController,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: 'Size',
+                            isDense: true,
+                            errorText: sizeError,
+                          ),
+                          onChanged: (val) {
+                            final parsed = double.tryParse(val.trim());
+                            if (parsed != null &&
+                                parsed.isFinite &&
+                                parsed >= 2 &&
+                                parsed <= 120) {
+                              setModalState(() {
+                                size = parsed;
+                                sizeError = null;
+                              });
+                            } else {
+                              setModalState(() => sizeError = '2–120');
+                            }
+                          },
                         ),
                       ),
                     ],
                   ),
+                  if (isReplacement) ...[
+                    const SizedBox(height: 8),
+                    SegmentedButton<TextAlign>(
+                      segments: const [
+                        ButtonSegment(
+                          value: TextAlign.left,
+                          icon: Icon(Icons.format_align_left, size: 16),
+                          label: Text('Left'),
+                        ),
+                        ButtonSegment(
+                          value: TextAlign.center,
+                          icon: Icon(Icons.format_align_center, size: 16),
+                          label: Text('Center'),
+                        ),
+                        ButtonSegment(
+                          value: TextAlign.right,
+                          icon: Icon(Icons.format_align_right, size: 16),
+                          label: Text('Right'),
+                        ),
+                      ],
+                      selected: {alignment},
+                      onSelectionChanged: (val) =>
+                          setModalState(() => alignment = val.first),
+                    ),
+                  ],
                   const SizedBox(height: 8),
 
                   // Fade / Opacity Slider (2% to 100%)
@@ -717,26 +893,26 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                       FilterChip(
                         label: const Text('Italic'),
                         selected: italic,
-                        onSelected: (val) {
-                          setModalState(() => italic = val);
-                        },
+                        onSelected: (val) => setModalState(() => italic = val),
                       ),
                       const Spacer(),
                       IconButton(
-                        icon: Icon(Icons.format_color_text, color: fg),
+                        icon: _ColorSwatchIcon(color: fg, label: 'A'),
                         tooltip: 'Text Color',
                         onPressed: () => _pickColorDialog(
-                          (c) => setModalState(() => fg = c),
+                          current: fg,
+                          onSelected: (c) => setModalState(() => fg = c),
                         ),
                       ),
                       IconButton(
-                        icon: Icon(
-                          Icons.format_color_fill,
-                          color: bg == Colors.transparent ? Colors.grey : bg,
+                        icon: _ColorSwatchIcon(
+                          color: bg,
+                          isFill: true,
                         ),
                         tooltip: 'Background Fill',
                         onPressed: () => _pickColorDialog(
-                          (c) => setModalState(() => bg = c),
+                          current: bg,
+                          onSelected: (c) => setModalState(() => bg = c),
                         ),
                       ),
                     ],
@@ -745,17 +921,40 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                   FilledButton(
                     onPressed: () {
                       final text = controller.text;
-                      setState(() {
-                        _selectedFontFamily = font;
-                        _selectedFontSize = size;
-                        _selectedIsBold = bold;
-                        _selectedIsItalic = italic;
-                        _selectedOpacity = opacity;
-                        _textColor = fg;
-                        _textBgColor = bg;
-                      });
+                      final parsedSize = double.tryParse(
+                        sizeController.text.trim(),
+                      );
+                      final finalSize =
+                          (parsedSize != null && parsedSize.isFinite
+                                  ? parsedSize
+                                  : size)
+                              .clamp(2.0, 120.0);
+                      // Only persist style changes into global Add Text defaults
+                      // when editing/adding free text — never pollute Add Text
+                      // with auto-sampled PDF table colors or tiny sizes.
+                      if (!isReplacement) {
+                        setState(() {
+                          _selectedFontFamily = font;
+                          _selectedFontSize = finalSize;
+                          _selectedIsBold = bold;
+                          _selectedIsItalic = italic;
+                          _selectedOpacity = opacity;
+                          _textColor = fg;
+                          _textBgColor = bg;
+                        });
+                      }
                       Navigator.pop(ctx);
-                      onSave(text, font, size, bold, italic, opacity, fg, bg);
+                      onSave(
+                        text,
+                        font,
+                        finalSize,
+                        bold,
+                        italic,
+                        opacity,
+                        fg,
+                        bg,
+                        alignment,
+                      );
                     },
                     child: const Text('Apply Text'),
                   ),
@@ -768,7 +967,20 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
     );
   }
 
-  void _pickColorDialog(ValueChanged<Color> onSelected) {
+  void _pickColorDialog({
+    Color? current,
+    required ValueChanged<Color> onSelected,
+  }) {
+    final extras = <Color>[
+      if (current != null &&
+          current != Colors.transparent &&
+          !_presetColors.contains(current))
+        current,
+      if (_selectedColor != Colors.transparent &&
+          _selectedColor != current &&
+          !_presetColors.contains(_selectedColor))
+        _selectedColor,
+    ];
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -787,12 +999,17 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                 height: 36,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  border: Border.all(color: Colors.grey),
+                  border: Border.all(
+                    color: current == Colors.transparent
+                        ? Theme.of(ctx).colorScheme.primary
+                        : Colors.grey,
+                    width: current == Colors.transparent ? 2.5 : 1,
+                  ),
                 ),
                 child: const Icon(Icons.clear, size: 20),
               ),
             ),
-            for (final c in _presetColors)
+            for (final c in [..._presetColors, ...extras])
               GestureDetector(
                 onTap: () {
                   onSelected(c);
@@ -804,7 +1021,12 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                   decoration: BoxDecoration(
                     color: c,
                     shape: BoxShape.circle,
-                    border: Border.all(color: Colors.grey),
+                    border: Border.all(
+                      color: current == c
+                          ? Theme.of(ctx).colorScheme.primary
+                          : Colors.grey,
+                      width: current == c ? 2.5 : 1,
+                    ),
                   ),
                 ),
               ),
@@ -819,7 +1041,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
   // ---------------------------------------------------------------------------
 
   Future<void> _applyTextReplacement(
-    SearchResult match,
+    PdfTextRun run,
     String newText,
     Color fg,
     Color bg, {
@@ -828,7 +1050,9 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
     required bool isBold,
     required bool isItalic,
     required double opacity,
+    required TextAlign alignment,
   }) async {
+    final match = run.match;
     final file = _file;
     if (file == null || _isSaving) return;
     setState(() => _isSaving = true);
@@ -844,27 +1068,34 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
         opacity: opacity,
         foreground: fg,
         background: bg,
+        alignment: alignment,
       );
       if (!mounted) return;
       setState(() {
         _recordEdit();
         _file = out;
-        _replacements[_replacementKey(match)] = AddedTextElement(
-          id: _replacementKey(match),
-          text: newText,
-          position: Offset.zero,
-          fontSize: size,
-          color: fg,
-          bgColor: bg,
-          fontFamily: font,
-          isBold: isBold,
-          isItalic: isItalic,
-          opacity: opacity,
+        final key = _replacementKey(match);
+        _replacements[key] = _ReplacementRecord(
+          originalRun: run,
+          element: AddedTextElement(
+            id: key,
+            text: newText,
+            position: Offset.zero,
+            fontSize: size,
+            color: fg,
+            bgColor: bg,
+            fontFamily: font,
+            isBold: isBold,
+            isItalic: isItalic,
+            opacity: opacity,
+            alignment: alignment,
+          ),
         );
         _fileGen++;
         _loading.clear();
         _images.remove(match.page);
-        _lines.remove(match.page);
+        _wordRuns.remove(match.page);
+        _lineRuns.remove(match.page);
       });
       await _loadPage(match.page);
     } catch (e) {
@@ -886,9 +1117,42 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
     final textElems = _pageTextElements[pageIdx] ?? [];
     if (strokes.isEmpty && textElems.isEmpty) return inputPdf;
 
+    var workingPdf = inputPdf;
+    var fallbackTexts = const <PdfVectorTextStamp>[];
+
+    // Stamp added text elements as crisp vector PDF text whenever covered by
+    // the bundled fonts; only unsupported scripts fall back to rasterization.
+    if (textElems.isNotEmpty) {
+      final stamps = [
+        for (final elem in textElems)
+          PdfVectorTextStamp(
+            text: elem.text,
+            xFrac: elem.position.dx,
+            yFrac: elem.position.dy,
+            fontSize: elem.fontSize,
+            color: elem.color,
+            bgColor: elem.bgColor,
+            fontFamily: elem.fontFamily,
+            isBold: elem.isBold,
+            isItalic: elem.isItalic,
+            opacity: elem.opacity,
+          ),
+      ];
+      final vectorRes = await PdfService.instance.stampVectorTextElements(
+        workingPdf,
+        pageIdx,
+        info,
+        stamps,
+      );
+      workingPdf = vectorRes.file;
+      fallbackTexts = vectorRes.fallbackElements;
+    }
+
+    if (strokes.isEmpty && fallbackTexts.isEmpty) return workingPdf;
+
     final rawW = info.width;
     final rawH = info.height;
-    final scale = 2.0;
+    const scale = 3.0; // 216 DPI for strokes and any non-Latin fallback text
 
     final canvasW = (rawW * scale).ceil();
     final canvasH = (rawH * scale).ceil();
@@ -961,11 +1225,11 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
       }
     }
 
-    // Draw text elements in upright coordinate space with auto-wrapping & fade opacity
-    for (final elem in textElems) {
-      final startX = elem.position.dx * ew;
-      final startY = elem.position.dy * eh;
-      final maxTextWidth = (ew - startX).clamp(20.0, ew);
+    // Draw only text elements that fell outside bundled font glyph coverage.
+    for (final elem in fallbackTexts) {
+      final startX = elem.xFrac * ew;
+      final startY = elem.yFrac * eh;
+      final maxTextWidth = (ew - startX).clamp(1.0, ew);
 
       final tp = TextPainter(
         text: TextSpan(
@@ -975,6 +1239,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
             color: elem.color,
             fontSize: elem.fontSize,
             fontFamily: elem.fontFamily,
+            fontFamilyFallback: const ['Carlito', 'LiberationSans', 'sans-serif'],
             fontWeight: elem.isBold ? FontWeight.bold : FontWeight.normal,
             fontStyle: elem.isItalic ? FontStyle.italic : FontStyle.normal,
             backgroundColor: elem.bgColor,
@@ -983,8 +1248,14 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: maxTextWidth);
 
+      final pad = elem.fontSize * 0.4;
       canvas.saveLayer(
-        Rect.fromLTWH(startX, startY, maxTextWidth, tp.height),
+        Rect.fromLTWH(
+          startX - pad,
+          startY - pad,
+          maxTextWidth + pad * 2,
+          tp.height + pad * 2,
+        ),
         Paint()..color = Colors.white.withValues(alpha: elem.opacity),
       );
       tp.paint(canvas, Offset(startX, startY));
@@ -1004,7 +1275,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
     final fullRawRect = PdfRect(x: 0, y: 0, width: rawW, height: rawH);
 
     return await PdfService.instance.stampImagePatch(
-      inputPdf,
+      workingPdf,
       pageIdx,
       pngBytes,
       fullRawRect,
@@ -1019,8 +1290,21 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
     final strokes = _pageStrokes[_pageIndex] ?? [];
     final textElems = _pageTextElements[_pageIndex] ?? [];
     if (strokes.isEmpty && textElems.isEmpty) {
+      final otherPagesHaveEdits =
+          _pageStrokes.entries.any(
+            (e) => e.key != pageIndex && e.value.isNotEmpty,
+          ) ||
+          _pageTextElements.entries.any(
+            (e) => e.key != pageIndex && e.value.isNotEmpty,
+          );
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No new edits on this page to save.')),
+        SnackBar(
+          content: Text(
+            otherPagesHaveEdits
+                ? 'No new edits on this page (other pages have pending edits; tap Export to save all).'
+                : 'No new edits on this page to save.',
+          ),
+        ),
       );
       return;
     }
@@ -1039,6 +1323,8 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
 
         _selectedTextId = null;
         _images.remove(_pageIndex);
+        _wordRuns.remove(_pageIndex);
+        _lineRuns.remove(_pageIndex);
       });
 
       await _loadPage(_pageIndex);
@@ -1089,6 +1375,8 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
 
           _selectedTextId = null;
           _images.clear();
+          _wordRuns.clear();
+          _lineRuns.clear();
         });
         await _loadPage(_pageIndex);
       } catch (e) {
@@ -1120,74 +1408,102 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
         (_pageTextElements[_pageIndex]?.isNotEmpty ?? false);
     final hasRedoEdits = _redo.isNotEmpty;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('PDF Editor'),
-            if (_sourceName != null)
-              Text(
-                _sourceName!,
-                style: Theme.of(context).textTheme.bodySmall,
-                overflow: TextOverflow.ellipsis,
+    return PopScope(
+      canPop: !_isSaving,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('PDF Editor'),
+              if (_sourceName != null)
+                Text(
+                  _sourceName!,
+                  style: Theme.of(context).textTheme.bodySmall,
+                  overflow: TextOverflow.ellipsis,
+                ),
+            ],
+          ),
+          actions: [
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+              icon: const Icon(Icons.undo),
+              tooltip: 'Undo last edit',
+              onPressed: !_isSaving && _undo.isNotEmpty ? _undoLastEdit : null,
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+              icon: const Icon(Icons.redo),
+              tooltip: 'Redo edit',
+              onPressed: !_isSaving && hasRedoEdits ? _redoLastEdit : null,
+            ),
+            if (_file != null)
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                icon: Icon(
+                  Icons.check_circle,
+                  color: hasPendingEdits ? scheme.primary : null,
+                ),
+                tooltip: 'Apply & Save Page Edits',
+                onPressed: _isSaving ? null : _burnAllCanvasEdits,
+              ),
+            if (_file != null)
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                icon: const Icon(Icons.ios_share),
+                tooltip: 'Export PDF',
+                onPressed: _isSaving ? null : _export,
+              ),
+            if (_file != null)
+              PopupMenuButton<String>(
+                enabled: !_isSaving,
+                tooltip: 'More options',
+                onSelected: (value) {
+                  if (value == 'clear') _clearPageEdits();
+                  if (value == 'open') _pick();
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: 'clear',
+                    enabled: hasPendingEdits,
+                    child: const ListTile(
+                      leading: Icon(Icons.clear_all),
+                      title: Text('Clear page edits'),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'open',
+                    child: ListTile(
+                      leading: Icon(Icons.folder_open),
+                      title: Text('Open another PDF'),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
+                ],
               ),
           ],
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.undo),
-            tooltip: 'Undo last edit',
-            onPressed: !_isSaving && _undo.isNotEmpty ? _undoLastEdit : null,
-          ),
-          IconButton(
-            icon: const Icon(Icons.redo),
-            tooltip: 'Redo edit',
-            onPressed: !_isSaving && hasRedoEdits ? _redoLastEdit : null,
-          ),
-          if (hasPendingEdits || hasRedoEdits)
-            IconButton(
-              icon: const Icon(Icons.clear_all),
-              tooltip: 'Clear page edits',
-              onPressed: _isSaving ? null : _clearPageEdits,
-            ),
-          IconButton(
-            icon: Icon(
-              Icons.check_circle,
-              color: hasPendingEdits ? scheme.primary : null,
-            ),
-            tooltip: 'Apply & Save Page Edits',
-            onPressed: _isSaving ? null : _burnAllCanvasEdits,
-          ),
-          if (_file != null)
-            IconButton(
-              icon: const Icon(Icons.ios_share),
-              tooltip: 'Export PDF',
-              onPressed: _isSaving ? null : _export,
-            ),
-          if (_file != null)
-            IconButton(
-              icon: const Icon(Icons.folder_open),
-              tooltip: 'Open PDF',
-              onPressed: _isSaving ? null : _pick,
-            ),
-        ],
-      ),
-      body: pages == null
-          ? _buildEmptyState(scheme)
-          : AbsorbPointer(
-              absorbing: _isSaving,
-              child: Column(
-                children: [
-                  if (_isSaving) const LinearProgressIndicator(minHeight: 3),
-                  _buildModeSelectorBar(scheme),
-                  Expanded(child: _buildPageCanvas()),
-                  _buildBottomToolControls(scheme),
-                  if (pages.length > 1) _buildPageNav(pages.length),
-                ],
+        body: pages == null
+            ? _buildEmptyState(scheme)
+            : AbsorbPointer(
+                absorbing: _isSaving,
+                child: Column(
+                  children: [
+                    if (_isSaving) const LinearProgressIndicator(minHeight: 3),
+                    _buildModeSelectorBar(scheme),
+                    Expanded(child: _buildPageCanvas()),
+                    _buildBottomToolControls(scheme),
+                    if (pages.length > 1) _buildPageNav(pages.length),
+                  ],
+                ),
               ),
-            ),
+      ),
     );
   }
 
@@ -1344,9 +1660,15 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                             opacity,
                             fg,
                             bg,
+                            alignment,
                           ) {
                             setState(() {
                               _recordEdit();
+                              if (newText.trim().isEmpty) {
+                                currentTextElements.remove(elem);
+                                _selectedTextId = null;
+                                return;
+                              }
                               elem.text = newText;
                               elem.fontFamily = font;
                               elem.fontSize = size;
@@ -1355,6 +1677,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                               elem.opacity = opacity;
                               elem.color = fg;
                               elem.bgColor = bg;
+                              elem.alignment = alignment;
                             });
                           },
                     );
@@ -1482,25 +1805,38 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                for (final c in _presetColors.take(5))
-                  GestureDetector(
-                    onTap: () => setState(() => _selectedColor = c),
-                    child: Container(
-                      margin: const EdgeInsets.only(left: 4),
-                      width: 26,
-                      height: 26,
-                      decoration: BoxDecoration(
-                        color: c,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: _selectedColor == c
-                              ? scheme.primary
-                              : Colors.grey,
-                          width: _selectedColor == c ? 3.0 : 1.0,
-                        ),
-                      ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final c in [
+                          ..._presetColors,
+                          if (!_presetColors.contains(_selectedColor))
+                            _selectedColor,
+                        ])
+                          GestureDetector(
+                            onTap: () => setState(() => _selectedColor = c),
+                            child: Container(
+                              margin: const EdgeInsets.only(left: 4),
+                              width: 26,
+                              height: 26,
+                              decoration: BoxDecoration(
+                                color: c,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: _selectedColor == c
+                                      ? scheme.primary
+                                      : Colors.grey,
+                                  width: _selectedColor == c ? 3.0 : 1.0,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
+                ),
               ],
             ),
           ],
@@ -1536,6 +1872,45 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
       );
     }
 
+    if (_activeMode == EditorMode.selectText) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        color: scheme.surfaceContainerHighest,
+        child: Row(
+          children: [
+            const Icon(Icons.tune, size: 16),
+            const SizedBox(width: 8),
+            const Text('Select:', style: TextStyle(fontSize: 12)),
+            const SizedBox(width: 8),
+            SegmentedButton<bool>(
+              showSelectedIcon: false,
+              style: SegmentedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                textStyle: const TextStyle(fontSize: 12),
+              ),
+              segments: const [
+                ButtonSegment(value: false, label: Text('Word')),
+                ButtonSegment(value: true, label: Text('Line')),
+              ],
+              selected: {_lineEditMode},
+              onSelectionChanged: (val) =>
+                  setState(() => _lineEditMode = val.first),
+            ),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'Use Line to reflow spaces when shortening text.',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return const SizedBox.shrink();
   }
 
@@ -1545,9 +1920,9 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
 
     final info = pages[_pageIndex];
     final image = _images[_pageIndex];
-    final lines = _lines[_pageIndex];
+    final runs = _lineEditMode ? _lineRuns[_pageIndex] : _wordRuns[_pageIndex];
 
-    if (image == null || lines == null) {
+    if (image == null || runs == null) {
       if (_failed.contains(_pageIndex)) {
         return Center(
           child: Column(
@@ -1649,22 +2024,24 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                             if (_brushShape == BrushShape.rectangleBox &&
                                 _rectStartPoint != null &&
                                 _rectEndPoint != null) {
-                              _recordEdit();
                               final rect = Rect.fromPoints(
                                 _rectStartPoint!,
                                 _rectEndPoint!,
                               );
-                              _pageStrokes
-                                  .putIfAbsent(_pageIndex, () => [])
-                                  .add(
-                                    DrawingStroke(
-                                      points: [],
-                                      color: _selectedColor,
-                                      strokeWidth: 0,
-                                      shape: BrushShape.rectangleBox,
-                                      rectBox: rect,
-                                    ),
-                                  );
+                              if (rect.width >= 0.002 || rect.height >= 0.002) {
+                                _recordEdit();
+                                _pageStrokes
+                                    .putIfAbsent(_pageIndex, () => [])
+                                    .add(
+                                      DrawingStroke(
+                                        points: [],
+                                        color: _selectedColor,
+                                        strokeWidth: 0,
+                                        shape: BrushShape.rectangleBox,
+                                        rectBox: rect,
+                                      ),
+                                    );
+                              }
                               _rectStartPoint = null;
                               _rectEndPoint = null;
                             }
@@ -1702,13 +2079,22 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                               AddedTextElement? tappedElem;
                               for (final elem in textElems.reversed) {
                                 final scaledFont = elem.fontSize * pageScale;
+                                final textLines = elem.text.split('\n');
+                                final maxLineLen = textLines.fold<int>(
+                                  0,
+                                  (m, l) => l.length > m ? l.length : m,
+                                );
                                 final boxW =
-                                    (elem.text.length * scaledFont * 0.6) / w;
-                                final boxH = (scaledFont * 1.5) / h;
-                                if (fracX >= elem.position.dx - 0.04 &&
-                                    fracX <= elem.position.dx + boxW + 0.04 &&
-                                    fracY >= elem.position.dy - 0.04 &&
-                                    fracY <= elem.position.dy + boxH + 0.04) {
+                                    ((maxLineLen * scaledFont * 0.6) / w).clamp(
+                                      0.0,
+                                      1.0 - elem.position.dx,
+                                    );
+                                final boxH =
+                                    (textLines.length * scaledFont * 1.35) / h;
+                                if (fracX >= elem.position.dx - 0.03 &&
+                                    fracX <= elem.position.dx + boxW + 0.03 &&
+                                    fracY >= elem.position.dy - 0.03 &&
+                                    fracY <= elem.position.dy + boxH + 0.03) {
                                   tappedElem = elem;
                                   break;
                                 }
@@ -1735,8 +2121,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                               Image.memory(image, fit: BoxFit.fill),
 
                               if (_activeMode == EditorMode.selectText)
-                                for (final line in lines)
-                                  _buildTapTarget(line, info, w, h),
+                                ..._buildSelectTapTargets(runs, info, w, h),
 
                               IgnorePointer(
                                 child: CustomPaint(
@@ -1761,6 +2146,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                               // Added Text Overlays (With Opacity Support 2% to 100%)
                               for (final elem in textElems)
                                 _InteractiveTextOverlay(
+                                  key: ValueKey(elem.id),
                                   element: elem,
                                   canvasWidth: w,
                                   canvasHeight: h,
@@ -1800,9 +2186,15 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                                             opacity,
                                             fg,
                                             bg,
+                                            alignment,
                                           ) {
                                             setState(() {
                                               _recordEdit();
+                                              if (newText.trim().isEmpty) {
+                                                textElems.remove(elem);
+                                                _selectedTextId = null;
+                                                return;
+                                              }
                                               elem.text = newText;
                                               elem.fontFamily = font;
                                               elem.fontSize = size;
@@ -1811,6 +2203,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
                                               elem.opacity = opacity;
                                               elem.color = fg;
                                               elem.bgColor = bg;
+                                              elem.alignment = alignment;
                                             });
                                           },
                                     );
@@ -1863,13 +2256,53 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
     );
   }
 
-  Widget _buildTapTarget(
-    SearchResult line,
+  /// Renders tap targets for Edit Text mode, prioritizing active replacement
+  /// records over the individual vector words they drew on top so tapping a
+  /// replaced region always reopens its full text and saved formatting.
+  List<Widget> _buildSelectTapTargets(
+    List<PdfTextRun> runs,
     PdfPageInfo info,
     double w,
     double h,
   ) {
-    final box = PdfService.mapRectToUpright(line.rect, info);
+    final pageRecords = [
+      for (final r in _replacements.values)
+        if (r.originalRun.match.page == _pageIndex &&
+            r.originalRun.isLine == _lineEditMode)
+          r,
+    ];
+    bool coveredByReplacement(PdfTextRun run) {
+      final a = run.match.rect;
+      final aArea = a.width * a.height;
+      if (aArea <= 0) return false;
+      for (final rec in pageRecords) {
+        final b = rec.originalRun.match.rect;
+        final x0 = a.x > b.x ? a.x : b.x;
+        final y0 = a.y > b.y ? a.y : b.y;
+        final x1 = a.right < b.right ? a.right : b.right;
+        final y1 = a.bottom < b.bottom ? a.bottom : b.bottom;
+        if (x1 > x0 && y1 > y0) {
+          final overlap = (x1 - x0) * (y1 - y0);
+          if (overlap / aArea > 0.5) return true;
+        }
+      }
+      return false;
+    }
+
+    return [
+      for (final run in runs)
+        if (!coveredByReplacement(run)) _buildTapTarget(run, info, w, h),
+      for (final rec in pageRecords) _buildTapTarget(rec.originalRun, info, w, h),
+    ];
+  }
+
+  Widget _buildTapTarget(
+    PdfTextRun run,
+    PdfPageInfo info,
+    double w,
+    double h,
+  ) {
+    final box = PdfService.mapRectToUpright(run.match.rect, info);
     final left = (box.left / info.effectiveWidth) * w;
     final top = (box.top / info.effectiveHeight) * h;
     final width = (box.width / info.effectiveWidth) * w;
@@ -1882,7 +2315,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
       height: height,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: _isSaving ? null : () => _editExistingLine(line),
+        onTap: _isSaving ? null : () => _editExistingLine(run),
         child: Container(
           decoration: BoxDecoration(
             border: Border.all(
@@ -1941,6 +2374,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
 
 class _InteractiveTextOverlay extends StatefulWidget {
   const _InteractiveTextOverlay({
+    super.key,
     required this.element,
     required this.canvasWidth,
     required this.canvasHeight,
@@ -1990,7 +2424,6 @@ class _InteractiveTextOverlayState extends State<_InteractiveTextOverlay> {
     return Positioned(
       left: (elem.position.dx * w) - 16,
       top: (elem.position.dy * h) - 24,
-      width: (w * (1 - elem.position.dx)) + 32,
       child: IgnorePointer(
         ignoring: !isMoveEnabled,
         child: GestureDetector(
@@ -2024,31 +2457,48 @@ class _InteractiveTextOverlayState extends State<_InteractiveTextOverlay> {
             child: Stack(
               clipBehavior: Clip.none,
               children: [
-                // Main Text Box (With Opacity / Fade Support 2% to 100%)
-                Opacity(
-                  opacity: elem.opacity.clamp(0.02, 1.0),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: Colors.transparent,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-
-                    child: Text(
-                      elem.text,
-                      textScaler: TextScaler.noScaling,
-                      textDirection: TextDirection.ltr,
-                      style: TextStyle(
-                        inherit: false,
-                        fontSize: elem.fontSize * widget.pageScale,
-                        fontFamily: elem.fontFamily,
-                        fontWeight: elem.isBold
-                            ? FontWeight.bold
-                            : FontWeight.normal,
-                        fontStyle: elem.isItalic
-                            ? FontStyle.italic
-                            : FontStyle.normal,
-                        color: elem.color,
-                        backgroundColor: elem.bgColor,
+                // Main Text Box (With Opacity / Fade Support 2% to 100%).
+                // When selected, enforce a minimum frame so Move/Delete/Resize
+                // handles never overlap even on single-character text like "I",
+                // while keeping the text anchored at its exact top-left origin.
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minWidth: isSelected && isMoveEnabled ? 52.0 : 0.0,
+                    minHeight: isSelected && isMoveEnabled ? 44.0 : 0.0,
+                  ),
+                  child: Align(
+                    alignment: Alignment.topLeft,
+                    widthFactor: 1.0,
+                    heightFactor: 1.0,
+                    child: Opacity(
+                      opacity: elem.opacity.clamp(0.02, 1.0),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: (w * (1 - elem.position.dx)).clamp(1.0, w),
+                        ),
+                        child: Text(
+                          elem.text,
+                          textScaler: TextScaler.noScaling,
+                          textDirection: TextDirection.ltr,
+                          style: TextStyle(
+                            inherit: false,
+                            fontSize: elem.fontSize * widget.pageScale,
+                            fontFamily: elem.fontFamily,
+                            fontFamilyFallback: const [
+                              'Carlito',
+                              'LiberationSans',
+                              'sans-serif',
+                            ],
+                            fontWeight: elem.isBold
+                                ? FontWeight.bold
+                                : FontWeight.normal,
+                            fontStyle: elem.isItalic
+                                ? FontStyle.italic
+                                : FontStyle.normal,
+                            color: elem.color,
+                            backgroundColor: elem.bgColor,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -2273,10 +2723,64 @@ class _CanvasEditsPainter extends CustomPainter {
   bool shouldRepaint(covariant _CanvasEditsPainter oldDelegate) => true;
 }
 
+class _ColorSwatchIcon extends StatelessWidget {
+  const _ColorSwatchIcon({
+    required this.color,
+    this.label,
+    this.isFill = false,
+  });
+
+  final Color color;
+  final String? label;
+  final bool isFill;
+
+  @override
+  Widget build(BuildContext context) {
+    final isTransparent = color == Colors.transparent;
+    final lum = isTransparent ? 1.0 : color.computeLuminance();
+    final borderColor = lum > 0.75 ? Colors.grey.shade600 : Colors.grey.shade400;
+    final fg = lum > 0.5 ? Colors.black87 : Colors.white;
+    return Container(
+      width: 26,
+      height: 26,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: isTransparent ? null : color,
+        shape: BoxShape.circle,
+        border: Border.all(color: borderColor, width: 1.5),
+      ),
+      child: isTransparent
+          ? const Icon(Icons.block, size: 15, color: Colors.grey)
+          : label != null
+          ? Text(
+              label!,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+                color: fg,
+              ),
+            )
+          : isFill
+          ? Icon(Icons.format_color_fill, size: 14, color: fg)
+          : null,
+    );
+  }
+}
+
 class _TextEditSheet extends StatefulWidget {
-  const _TextEditSheet({required this.initialText, required this.builder});
+  const _TextEditSheet({
+    required this.initialText,
+    required this.initialSize,
+    required this.builder,
+  });
   final String initialText;
-  final Widget Function(BuildContext, TextEditingController) builder;
+  final String initialSize;
+  final Widget Function(
+    BuildContext,
+    TextEditingController,
+    TextEditingController,
+  )
+  builder;
 
   @override
   State<_TextEditSheet> createState() => _TextEditSheetState();
@@ -2286,13 +2790,18 @@ class _TextEditSheetState extends State<_TextEditSheet> {
   late final TextEditingController _controller = TextEditingController(
     text: widget.initialText,
   );
+  late final TextEditingController _sizeController = TextEditingController(
+    text: widget.initialSize,
+  );
 
   @override
   void dispose() {
     _controller.dispose();
+    _sizeController.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => widget.builder(context, _controller);
+  Widget build(BuildContext context) =>
+      widget.builder(context, _controller, _sizeController);
 }

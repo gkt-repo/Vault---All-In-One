@@ -39,7 +39,7 @@ class PdfToolsScreen extends StatelessWidget {
       ),
       _Tool(
         icon: Icons.lock_outlined,
-        title: 'Compress & Secure',
+        title: 'Compress & Secure and Unlock',
         subtitle: 'Shrink, password-protect or unlock',
         builder: () => const CompressSecureScreen(),
       ),

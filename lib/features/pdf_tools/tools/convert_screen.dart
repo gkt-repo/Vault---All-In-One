@@ -56,9 +56,10 @@ class _ImagesToPdfTabState extends State<_ImagesToPdfTab> {
 
   Future<void> _build() async {
     if (_images.isEmpty) return;
+    final images = List.of(_images);
     final out = await runPdfTask(
       context,
-      () => PdfService.instance.imagesToPdf(_images),
+      () => PdfService.instance.imagesToPdf(images),
       message: 'Building PDF…',
     );
     if (out != null && mounted) {
@@ -170,6 +171,12 @@ class _PdfToImagesTabState extends State<_PdfToImagesTab> {
       message: 'Opening…',
     );
     if (count == null || !mounted) return;
+    if (count == 0) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('This PDF has no pages.')));
+      return;
+    }
     setState(() {
       _pdf = file;
       _pageCount = count;

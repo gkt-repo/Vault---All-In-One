@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 4.2.1+27
+version: 4.2.2+28
 
 environment:
   sdk: ^3.12.2
@@ -58,6 +58,7 @@ dependencies:
   file_picker: ^8.1.6
   share_plus: ^10.1.2
   pdf: ^3.11.1
+  image: ^4.1.0
   printing: ^5.13.4
   flutter_local_notifications: ^18.0.1
   timezone: ^0.9.4
@@ -105,6 +106,70 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  # Bundled SIL OFL fonts for crisp vector PDF text editing and matching
+  # previews (Carlito matches Calibri; Liberation matches Arial/Times/Courier).
+  assets:
+    - assets/fonts/Carlito-Regular.ttf
+    - assets/fonts/Carlito-Bold.ttf
+    - assets/fonts/Carlito-Italic.ttf
+    - assets/fonts/Carlito-BoldItalic.ttf
+    - assets/fonts/LiberationSans-Regular.ttf
+    - assets/fonts/LiberationSans-Bold.ttf
+    - assets/fonts/LiberationSans-Italic.ttf
+    - assets/fonts/LiberationSans-BoldItalic.ttf
+    - assets/fonts/LiberationSerif-Regular.ttf
+    - assets/fonts/LiberationSerif-Bold.ttf
+    - assets/fonts/LiberationSerif-Italic.ttf
+    - assets/fonts/LiberationSerif-BoldItalic.ttf
+    - assets/fonts/LiberationMono-Regular.ttf
+    - assets/fonts/LiberationMono-Bold.ttf
+    - assets/fonts/LiberationMono-Italic.ttf
+    - assets/fonts/LiberationMono-BoldItalic.ttf
+    - assets/fonts/OFL-Carlito.txt
+    - assets/fonts/OFL-Liberation.txt
+
+  fonts:
+    - family: Carlito
+      fonts:
+        - asset: assets/fonts/Carlito-Regular.ttf
+        - asset: assets/fonts/Carlito-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/Carlito-Italic.ttf
+          style: italic
+        - asset: assets/fonts/Carlito-BoldItalic.ttf
+          weight: 700
+          style: italic
+    - family: LiberationSans
+      fonts:
+        - asset: assets/fonts/LiberationSans-Regular.ttf
+        - asset: assets/fonts/LiberationSans-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/LiberationSans-Italic.ttf
+          style: italic
+        - asset: assets/fonts/LiberationSans-BoldItalic.ttf
+          weight: 700
+          style: italic
+    - family: LiberationSerif
+      fonts:
+        - asset: assets/fonts/LiberationSerif-Regular.ttf
+        - asset: assets/fonts/LiberationSerif-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/LiberationSerif-Italic.ttf
+          style: italic
+        - asset: assets/fonts/LiberationSerif-BoldItalic.ttf
+          weight: 700
+          style: italic
+    - family: LiberationMono
+      fonts:
+        - asset: assets/fonts/LiberationMono-Regular.ttf
+        - asset: assets/fonts/LiberationMono-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/LiberationMono-Italic.ttf
+          style: italic
+        - asset: assets/fonts/LiberationMono-BoldItalic.ttf
+          weight: 700
+          style: italic
 
   # To add assets to your application, add an assets section, like this:
   # assets:
