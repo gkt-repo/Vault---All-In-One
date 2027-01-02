@@ -103,11 +103,32 @@ void main() {
         );
         expect(tester.takeException(), isNull);
 
-        // Toggle edit mode (3 action icons per narrow tile).
+        // System back gesture exits edit mode instead of popping the app.
+        await tester.tap(find.byTooltip('Rearrange'));
+        await tester.pumpAndSettle();
+        expect(find.text('Drag tiles to reorder'), findsOneWidget);
+        expect(await tester.binding.handlePopRoute(), isTrue);
+        await tester.pumpAndSettle();
+        expect(find.text('Drag tiles to reorder'), findsNothing);
+        expect(find.byTooltip('Rearrange'), findsOneWidget);
+
+        // Toggle edit mode again (3 action icons per narrow tile) and verify contextual subtitles.
         await tester.tap(find.byTooltip('Rearrange'));
         await tester.pumpAndSettle();
         expect(find.text('Drag tiles to reorder'), findsOneWidget);
         expect(tester.takeException(), isNull);
+
+        await tester.enterText(find.byType(TextField), 'pdf');
+        await tester.pumpAndSettle();
+        expect(find.text('Clear search to reorder'), findsOneWidget);
+        await tester.enterText(find.byType(TextField), '');
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Pinned'));
+        await tester.pumpAndSettle();
+        expect(find.text('Tap pin to unpin tools'), findsOneWidget);
+        await tester.tap(find.text('All'));
+        await tester.pumpAndSettle();
 
         // Exit edit mode, filter with search (tool + category), clear search.
         await tester.tap(find.byTooltip('Done'));

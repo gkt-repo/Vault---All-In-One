@@ -87,45 +87,53 @@ class _HomeScreenState extends State<HomeScreen> {
     final order = context.watch<HomeOrderProvider>();
     final scheme = Theme.of(context).colorScheme;
 
-    return Scaffold(
-      body: SafeArea(
-        child: GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onTap: () => FocusScope.of(context).unfocus(),
-          child: Column(
-            children: [
-              // Distinct surface header creates crisp separation over canvas.
-              Container(
-                decoration: BoxDecoration(
-                  color: scheme.surface,
-                  border: Border(
-                    bottom: BorderSide(color: scheme.outlineVariant),
+    return PopScope(
+      canPop: !_editing,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _editing) {
+          setState(() => _editing = false);
+        }
+      },
+      child: Scaffold(
+        body: SafeArea(
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: () => FocusScope.of(context).unfocus(),
+            child: Column(
+              children: [
+                // Distinct surface header creates crisp separation over canvas.
+                Container(
+                  decoration: BoxDecoration(
+                    color: scheme.surface,
+                    border: Border(
+                      bottom: BorderSide(color: scheme.outlineVariant),
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      _header(context),
+                      _searchBar(context),
+                      const SizedBox(height: 10),
+                      _sectionTabs(context, order.favoriteFeatures.length),
+                    ],
                   ),
                 ),
-                child: Column(
-                  children: [
-                    _header(context),
-                    _searchBar(context),
-                    const SizedBox(height: 10),
-                    _sectionTabs(context, order.favoriteFeatures.length),
-                  ],
+                Expanded(
+                  child: PageView(
+                    controller: _pageController,
+                    onPageChanged: (i) => setState(() => _tabIndex = i),
+                    children: [
+                      KeepAlivePage(
+                        child: _page(context, order, favorites: false),
+                      ),
+                      KeepAlivePage(
+                        child: _page(context, order, favorites: true),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              Expanded(
-                child: PageView(
-                  controller: _pageController,
-                  onPageChanged: (i) => setState(() => _tabIndex = i),
-                  children: [
-                    KeepAlivePage(
-                      child: _page(context, order, favorites: false),
-                    ),
-                    KeepAlivePage(
-                      child: _page(context, order, favorites: true),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -139,7 +147,20 @@ class _HomeScreenState extends State<HomeScreen> {
     final activeEvent = CelebrationScope.todayEventOf(context);
     final badgeColor = activeEvent?.accentColor ?? scheme.primary;
     final badgeIcon = activeEvent?.icon ?? Icons.apps_rounded;
+    final badgeForeground = activeEvent != null
+        ? (badgeColor.computeLuminance() > 0.183
+              ? const Color(0xFF111110)
+              : Colors.white)
+        : scheme.onPrimary;
     final headerTitle = activeEvent?.title ?? 'CampusVault';
+    final canReorder = _editing && _query.isEmpty && _tabIndex == 0;
+    final subtitle = !_editing
+        ? dateLabel
+        : canReorder
+        ? 'Drag tiles to reorder'
+        : _tabIndex == 1
+        ? 'Tap pin to unpin tools'
+        : 'Clear search to reorder';
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 8, 10),
@@ -156,7 +177,7 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Icon(
               badgeIcon,
               size: 18,
-              color: activeEvent != null ? Colors.white : scheme.onPrimary,
+              color: badgeForeground,
             ),
           ),
           const SizedBox(width: 10),
@@ -176,7 +197,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 Text(
-                  _editing ? 'Drag tiles to reorder' : dateLabel,
+                  subtitle,
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontSize: 12,
                     color: _editing

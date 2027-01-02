@@ -63,15 +63,36 @@ class NithScrapeOutcome {
   final NithScrapeStatus status;
   final ParsedNithResult? result;
   final String? message;
+  final String? rawHtml;
+  final String? baseUrl;
 
   const NithScrapeOutcome._({
     required this.status,
     this.result,
     this.message,
+    this.rawHtml,
+    this.baseUrl,
   });
 
-  const NithScrapeOutcome.found(ParsedNithResult result)
-    : this._(status: NithScrapeStatus.found, result: result);
+  const NithScrapeOutcome.found(
+    ParsedNithResult result, {
+    String? rawHtml,
+    String? baseUrl,
+  }) : this._(
+         status: NithScrapeStatus.found,
+         result: result,
+         rawHtml: rawHtml,
+         baseUrl: baseUrl,
+       );
+
+  NithScrapeOutcome withSource({String? rawHtml, String? baseUrl}) =>
+      NithScrapeOutcome._(
+        status: status,
+        result: result,
+        message: message,
+        rawHtml: rawHtml ?? this.rawHtml,
+        baseUrl: baseUrl ?? this.baseUrl,
+      );
 
   const NithScrapeOutcome.notFound([String? message])
     : this._(status: NithScrapeStatus.notFound, message: message);
@@ -320,7 +341,10 @@ class NithResultScraper {
 
           final outcome = parseResultPage(normalizedRoll, resultResp.body);
           if (outcome.status == NithScrapeStatus.found) {
-            return outcome;
+            return outcome.withSource(
+              rawHtml: resultResp.body,
+              baseUrl: currentUri.resolve('./').toString(),
+            );
           }
           if (outcome.status == NithScrapeStatus.notFound) {
             sawNotFound = true;

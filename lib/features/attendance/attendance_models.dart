@@ -5,19 +5,49 @@ import '../../core/utils/ids.dart';
 /// One class occurrence's outcome. A subject may have several entries on the
 /// same day (two lectures, or a regular class plus an extra one).
 enum AttendanceStatus {
-  present('present', 'Present', Icons.check_circle_rounded, Color(0xFF2E7D32)),
-  absent('absent', 'Absent', Icons.cancel_rounded, Color(0xFFC62828)),
+  present(
+    'present',
+    'Present',
+    Icons.check_circle_rounded,
+    Color(0xFF2E7D32),
+    Color(0xFF66BB6A),
+  ),
+  absent(
+    'absent',
+    'Absent',
+    Icons.cancel_rounded,
+    Color(0xFFC62828),
+    Color(0xFFEF5350),
+  ),
   cancelled(
-      'cancelled', 'Cancelled', Icons.remove_circle_rounded, Color(0xFF757575)),
-  extra('extra', 'Extra class', Icons.add_circle_rounded, Color(0xFF1565C0));
+    'cancelled',
+    'Cancelled',
+    Icons.remove_circle_rounded,
+    Color(0xFF757575),
+    Color(0xFFBDBDBD),
+  ),
+  extra(
+    'extra',
+    'Extra class',
+    Icons.add_circle_rounded,
+    Color(0xFF1565C0),
+    Color(0xFF64B5F6),
+  );
 
   final String dbValue;
   final String label;
   final IconData icon;
   final Color color;
-  const AttendanceStatus(this.dbValue, this.label, this.icon, this.color);
+  final Color darkColor;
+  const AttendanceStatus(
+    this.dbValue,
+    this.label,
+    this.icon,
+    this.color,
+    this.darkColor,
+  );
 
-  Color colorFor(bool isDark) => color;
+  Color colorFor(bool isDark) => isDark ? darkColor : color;
 
   static AttendanceStatus fromDb(String v) =>
       values.firstWhere((s) => s.dbValue == v, orElse: () => present);
@@ -151,8 +181,8 @@ class AttendanceStats {
   /// Traffic-light colour for a percentage (75% is the usual requirement).
   static Color percentColor(double percent, {bool isDark = false}) =>
       percent >= 75
-      ? const Color(0xFF2E7D32)
+      ? (isDark ? const Color(0xFF66BB6A) : const Color(0xFF2E7D32))
       : percent >= 60
-      ? const Color(0xFFEF6C00)
-      : const Color(0xFFC62828);
+      ? (isDark ? const Color(0xFFFFA726) : const Color(0xFFEF6C00))
+      : (isDark ? const Color(0xFFEF5350) : const Color(0xFFC62828));
 }

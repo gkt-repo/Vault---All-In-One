@@ -166,6 +166,8 @@ class _CollegeInfoScreenState extends State<CollegeInfoScreen> {
               year: result.year,
               officialUrl: result.officialUrl,
               checkUpdatesOnOpen: false,
+              initialOfficialHtml: scrape.rawHtml,
+              initialOfficialBaseUrl: scrape.baseUrl,
             ),
           ),
         );
@@ -296,7 +298,7 @@ class _CollegeInfoScreenState extends State<CollegeInfoScreen> {
               ...[
                 ('Official website', Icons.language_rounded, 'https://nith.ac.in/home'),
                 ('Admissions', Icons.how_to_reg_rounded, 'https://nith.ac.in/admissions'),
-                ('Academic calendar', Icons.event_note_rounded, 'https://nith.ac.in/academic-calendar'),
+                ('Academic calendar', Icons.event_note_rounded, 'https://nith.ac.in/uploads/topics/academic-calander-even17180752079089.pdf'),
                 ('Contact & departments', Icons.contact_phone_rounded, 'https://nith.ac.in/contact-us'),
               ].map((item) => ListTile(
                     leading: Icon(item.$2, color: Theme.of(context).colorScheme.primary),

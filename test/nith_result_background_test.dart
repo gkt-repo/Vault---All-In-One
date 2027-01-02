@@ -8,6 +8,7 @@ import 'package:campus_vault/features/college/nith_result_scraper.dart';
 import 'package:campus_vault/features/college/result_api_service.dart';
 import 'package:campus_vault/features/college/result_screen.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -2064,6 +2065,297 @@ void main() {
         bulkCalls = 0;
         await NithBatchPrefetcher.prefetchNext(rollNo: '24BCH001', year: '24');
         expect(bulkCalls, 1);
+      },
+    );
+  });
+
+  group('Direct official PDF export', () {
+    const pdfChannel = MethodChannel('com.gulshan.allinone/result_pdf');
+
+    setUp(() {
+      NithBatchPrefetcher.enabled = false;
+    });
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(pdfChannel, null);
+    });
+
+    test('NithResultScraper.fetchResult returns raw HTML and baseUrl', () async {
+      final client = MockClient((request) async {
+        if (request.url.path == '/scheme24/studentresult/index.asp' &&
+            request.method == 'GET') {
+          return http.Response(_sampleIndexHtml, 200);
+        }
+        if (request.url.path == '/scheme24/studentresult/result.asp' &&
+            request.method == 'POST') {
+          return http.Response(_sampleResultOneSemHtml, 200);
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final outcome = await NithResultScraper.fetchResult(
+        '24BCS001',
+        '24',
+        client: client,
+      );
+
+      expect(outcome.status, NithScrapeStatus.found);
+      expect(outcome.rawHtml, _sampleResultOneSemHtml);
+      expect(outcome.baseUrl, 'http://results.nith.ac.in/scheme24/studentresult/');
+    });
+
+    testWidgets(
+      'ResultScreen reuses preloaded official HTML for direct PDF export',
+      (tester) async {
+        MethodCall? capturedCall;
+        var fetchCalls = 0;
+
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pdfChannel, (call) async {
+              capturedCall = call;
+              return null;
+            });
+        NithResultScraper.testFetchOverride = (_, _) async {
+          fetchCalls++;
+          return NithResultScraper.parseResultPage(
+            '24BCS001',
+            _sampleResultOneSemHtml,
+          );
+        };
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ResultScreen(
+              resultData: _cachedOneSemAlphabetical(),
+              year: '24',
+              officialUrl: 'http://results.nith.ac.in/',
+              checkUpdatesOnOpen: false,
+              initialOfficialHtml: _sampleResultOneSemHtml,
+              initialOfficialBaseUrl:
+                  'http://results.nith.ac.in/scheme24/studentresult/',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Download official PDF'));
+        await tester.pumpAndSettle();
+
+        expect(fetchCalls, 0);
+        expect(capturedCall?.method, 'exportHtmlResultPdf');
+        final args = Map<String, dynamic>.from(capturedCall!.arguments as Map);
+        expect(args['html'], _sampleResultOneSemHtml);
+        expect(
+          args['baseUrl'],
+          'http://results.nith.ac.in/scheme24/studentresult/',
+        );
+        expect(args['jobName'], '24BCS001_NITH_Result');
+      },
+    );
+
+    testWidgets(
+      'ResultScreen fetches official HTML on demand and exports PDF',
+      (tester) async {
+        MethodCall? capturedCall;
+        var fetchCalls = 0;
+
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pdfChannel, (call) async {
+              capturedCall = call;
+              return null;
+            });
+        NithResultScraper.testFetchOverride = (rollNo, _) async {
+          fetchCalls++;
+          final parsed = NithResultScraper.parseResultPage(
+            rollNo,
+            _sampleResultOneSemHtml,
+          );
+          return parsed.withSource(
+            rawHtml: _sampleResultOneSemHtml,
+            baseUrl: 'http://results.nith.ac.in/scheme24/studentresult/',
+          );
+        };
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ResultScreen(
+              resultData: _cachedOneSemAlphabetical(),
+              year: '24',
+              officialUrl: 'http://results.nith.ac.in/',
+              checkUpdatesOnOpen: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final downloadButton = find.text('Download Official PDF');
+        await tester.ensureVisible(downloadButton);
+        await tester.tap(downloadButton);
+        await tester.pumpAndSettle();
+
+        expect(fetchCalls, 1);
+        expect(capturedCall?.method, 'exportHtmlResultPdf');
+        final args = Map<String, dynamic>.from(capturedCall!.arguments as Map);
+        expect(args['html'], _sampleResultOneSemHtml);
+        expect(
+          args['baseUrl'],
+          'http://results.nith.ac.in/scheme24/studentresult/',
+        );
+        expect(args['jobName'], '24BCS001_NITH_Result');
+
+        // Second tap reuses cached HTML without refetching.
+        await tester.tap(find.byTooltip('Download official PDF'));
+        await tester.pumpAndSettle();
+        expect(fetchCalls, 1);
+      },
+    );
+
+    testWidgets(
+      'ResultScreen shows Visit Portal fallback if official PDF export fails',
+      (tester) async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pdfChannel, (call) async {
+              throw PlatformException(
+                code: 'pdf_render',
+                message: 'WebView render error',
+              );
+            });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ResultScreen(
+              resultData: _cachedOneSemAlphabetical(),
+              year: '24',
+              officialUrl: 'http://results.nith.ac.in/',
+              checkUpdatesOnOpen: false,
+              initialOfficialHtml: _sampleResultOneSemHtml,
+              initialOfficialBaseUrl:
+                  'http://results.nith.ac.in/scheme24/studentresult/',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Download official PDF'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('Could not create official PDF: WebView render error'),
+          findsOneWidget,
+        );
+        expect(find.text('Visit Portal'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'ResultScreen cancels pending native PDF export when disposed',
+      (tester) async {
+        final completer = Completer<void>();
+        final methods = <String>[];
+
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pdfChannel, (call) async {
+              methods.add(call.method);
+              if (call.method == 'exportHtmlResultPdf') {
+                await completer.future;
+              }
+              return null;
+            });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ResultScreen(
+              resultData: _cachedOneSemAlphabetical(),
+              year: '24',
+              officialUrl: 'http://results.nith.ac.in/',
+              checkUpdatesOnOpen: false,
+              initialOfficialHtml: _sampleResultOneSemHtml,
+              initialOfficialBaseUrl:
+                  'http://results.nith.ac.in/scheme24/studentresult/',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Download official PDF'));
+        await tester.pump();
+        expect(methods, ['exportHtmlResultPdf']);
+
+        await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+        await tester.pump();
+        expect(methods, ['exportHtmlResultPdf', 'cancelHtmlResultPdf']);
+
+        completer.complete();
+        await tester.pump();
+      },
+    );
+
+    testWidgets(
+      'ResultScreen updates displayed result when on-demand PDF fetch finds newer data',
+      (tester) async {
+        ResultApiService.testSubmitToCacheOverride = (_) async => true;
+        ResultApiService.testCheckCacheOverride = (_) async =>
+            const ResultApiResponse(cached: false, source: 'MISS');
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pdfChannel, (_) async => null);
+        NithResultScraper.testFetchOverride = (rollNo, _) async =>
+            NithResultScraper.parseResultPage(
+              rollNo,
+              _sampleResultTwoSemHtml,
+            ).withSource(
+              rawHtml: _sampleResultTwoSemHtml,
+              baseUrl: 'http://results.nith.ac.in/scheme24/studentresult/',
+            );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ResultScreen(
+              resultData: _cachedOneSemAlphabetical(),
+              year: '24',
+              officialUrl: 'http://results.nith.ac.in/',
+              checkUpdatesOnOpen: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Semester 2'), findsNothing);
+
+        await tester.tap(find.byTooltip('Download official PDF'));
+        await tester.pumpAndSettle();
+        expect(find.text('Semester 2'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'ResultScreen silences pdf_cancelled errors from native layer',
+      (tester) async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pdfChannel, (_) async {
+              throw PlatformException(
+                code: 'pdf_cancelled',
+                message: 'Replaced by a newer PDF export request.',
+              );
+            });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ResultScreen(
+              resultData: _cachedOneSemAlphabetical(),
+              year: '24',
+              officialUrl: 'http://results.nith.ac.in/',
+              checkUpdatesOnOpen: false,
+              initialOfficialHtml: _sampleResultOneSemHtml,
+              initialOfficialBaseUrl:
+                  'http://results.nith.ac.in/scheme24/studentresult/',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Download official PDF'));
+        await tester.pumpAndSettle();
+        expect(find.byType(SnackBar), findsNothing);
       },
     );
   });

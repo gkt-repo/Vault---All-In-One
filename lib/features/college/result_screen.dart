@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'college_models.dart';
 import 'nith_batch_prefetcher.dart';
@@ -15,6 +16,8 @@ class ResultScreen extends StatefulWidget {
   final String year;
   final String officialUrl;
   final bool checkUpdatesOnOpen;
+  final String? initialOfficialHtml;
+  final String? initialOfficialBaseUrl;
 
   const ResultScreen({
     super.key,
@@ -22,6 +25,8 @@ class ResultScreen extends StatefulWidget {
     required this.year,
     required this.officialUrl,
     this.checkUpdatesOnOpen = true,
+    this.initialOfficialHtml,
+    this.initialOfficialBaseUrl,
   });
 
   @override
@@ -29,15 +34,37 @@ class ResultScreen extends StatefulWidget {
 }
 
 class _ResultScreenState extends State<ResultScreen> {
+  static const _resultPdfChannel = MethodChannel(
+    'com.gulshan.allinone/result_pdf',
+  );
   late CachedStudentResult _resultData;
+  String? _officialHtml;
+  String? _officialBaseUrl;
   bool _isBackgroundChecking = false;
   bool _isManualRefreshing = false;
+  bool _isDownloadingPdf = false;
+  bool _startedNativePdfExport = false;
   bool _nextPrefetchStarted = false;
+
+  @override
+  void dispose() {
+    if (_startedNativePdfExport) {
+      _startedNativePdfExport = false;
+      unawaited(
+        _resultPdfChannel
+            .invokeMethod<void>('cancelHtmlResultPdf')
+            .catchError((_) {}),
+      );
+    }
+    super.dispose();
+  }
 
   @override
   void initState() {
     super.initState();
     _resultData = widget.resultData;
+    _officialHtml = widget.initialOfficialHtml;
+    _officialBaseUrl = widget.initialOfficialBaseUrl;
     if (widget.checkUpdatesOnOpen) {
       final syncFuture = _syncWithOfficialPortal(isManual: false);
       unawaited(_startNextPrefetch(waitBeforeStart: syncFuture));
@@ -85,42 +112,16 @@ class _ResultScreenState extends State<ResultScreen> {
       if (!mounted) return;
 
       if (outcome.status == NithScrapeStatus.found && outcome.result != null) {
-        final fresh = outcome.result!;
-        final changed = NithResultScraper.hasResultChanged(_resultData, fresh);
-
-        if (changed) {
-          final saved = await ResultApiService.submitToCache(
-            fresh.toCachePayload(),
-          );
-          CachedStudentResult? reloaded;
-          if (saved) {
-            final cacheResp = await ResultApiService.checkCache(
-              _resultData.rollNo,
-            );
-            if (cacheResp.cached) {
-              reloaded = cacheResp.data;
-            }
-          }
-          if (!mounted) return;
-
-          final updatedData =
-              reloaded ??
-              fresh.toCachedStudentResult(
-                rankings: _resultData.rankings,
-                branch: _resultData.branch,
-                programme: _resultData.programme,
-                batch: _resultData.batch,
-              );
-
-          setState(() => _resultData = updatedData);
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              const SnackBar(
-                content: Text('Result updated from official NITH portal.'),
-              ),
-            );
-        } else if (isManual) {
+        if (outcome.rawHtml != null && outcome.rawHtml!.trim().isNotEmpty) {
+          _officialHtml = outcome.rawHtml;
+          _officialBaseUrl = outcome.baseUrl;
+        }
+        final updated = await _applyFreshResultIfChanged(
+          outcome.result!,
+          showUpdatedSnackBar: true,
+        );
+        if (!mounted) return;
+        if (!updated && isManual) {
           final cacheResp = await ResultApiService.checkCache(
             _resultData.rollNo,
           );
@@ -131,7 +132,10 @@ class _ResultScreenState extends State<ResultScreen> {
           ScaffoldMessenger.of(context)
             ..hideCurrentSnackBar()
             ..showSnackBar(
-              const SnackBar(content: Text('Result is already up to date.')),
+              const SnackBar(
+                content: Text('Result is already up to date.'),
+                persist: false,
+              ),
             );
         }
       } else if (isManual) {
@@ -161,6 +165,119 @@ class _ResultScreenState extends State<ResultScreen> {
     }
   }
 
+  Future<bool> _applyFreshResultIfChanged(
+    ParsedNithResult fresh, {
+    required bool showUpdatedSnackBar,
+  }) async {
+    if (!NithResultScraper.hasResultChanged(_resultData, fresh)) {
+      return false;
+    }
+
+    final saved = await ResultApiService.submitToCache(fresh.toCachePayload());
+    CachedStudentResult? reloaded;
+    if (saved) {
+      final cacheResp = await ResultApiService.checkCache(_resultData.rollNo);
+      if (cacheResp.cached) {
+        reloaded = cacheResp.data;
+      }
+    }
+    if (!mounted) return true;
+
+    final updatedData =
+        reloaded ??
+        fresh.toCachedStudentResult(
+          rankings: _resultData.rankings,
+          branch: _resultData.branch,
+          programme: _resultData.programme,
+          batch: _resultData.batch,
+        );
+
+    setState(() => _resultData = updatedData);
+    if (showUpdatedSnackBar) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Result updated from official NITH portal.'),
+            persist: false,
+          ),
+        );
+    }
+    return true;
+  }
+
+  void _showPdfErrorSnackBar(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          duration: const Duration(seconds: 5),
+          persist: false,
+          action: SnackBarAction(
+            label: 'Visit Portal',
+            onPressed: _openOfficialPortal,
+          ),
+        ),
+      );
+  }
+
+  Future<void> _downloadOfficialPdf() async {
+    if (_isDownloadingPdf) return;
+    setState(() => _isDownloadingPdf = true);
+
+    try {
+      var html = _officialHtml;
+      var baseUrl = _officialBaseUrl;
+
+      if (html == null || html.trim().isEmpty) {
+        final outcome = await NithResultScraper.fetchResult(
+          _resultData.rollNo,
+          widget.year,
+        );
+        if (!mounted) return;
+        if (outcome.status != NithScrapeStatus.found ||
+            outcome.rawHtml == null ||
+            outcome.rawHtml!.trim().isEmpty) {
+          _showPdfErrorSnackBar(
+            outcome.message ??
+                'Could not fetch official result page for PDF export.',
+          );
+          return;
+        }
+        html = outcome.rawHtml!;
+        baseUrl = outcome.baseUrl;
+        _officialHtml = html;
+        _officialBaseUrl = baseUrl;
+        if (outcome.result != null) {
+          await _applyFreshResultIfChanged(
+            outcome.result!,
+            showUpdatedSnackBar: true,
+          );
+          if (!mounted) return;
+        }
+      }
+
+      _startedNativePdfExport = true;
+      await _resultPdfChannel.invokeMethod<void>('exportHtmlResultPdf', {
+        'html': html,
+        'baseUrl': baseUrl ?? widget.officialUrl,
+        'jobName': '${_resultData.rollNo}_NITH_Result',
+      });
+    } on PlatformException catch (error) {
+      if (!mounted || error.code == 'pdf_cancelled') return;
+      _showPdfErrorSnackBar(
+        'Could not create official PDF: ${error.message ?? error.code}',
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _showPdfErrorSnackBar('Could not create official PDF: $error');
+    } finally {
+      _startedNativePdfExport = false;
+      if (mounted) setState(() => _isDownloadingPdf = false);
+    }
+  }
+
   Future<void> _openOfficialPortal() async {
     final updatedInWebView = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
@@ -173,6 +290,8 @@ class _ResultScreenState extends State<ResultScreen> {
     );
     if (!mounted) return;
     if (updatedInWebView == true) {
+      _officialHtml = null;
+      _officialBaseUrl = null;
       final cacheResp = await ResultApiService.checkCache(_resultData.rollNo);
       if (!mounted) return;
       if (cacheResp.cached && cacheResp.data != null) {
@@ -188,6 +307,21 @@ class _ResultScreenState extends State<ResultScreen> {
       appBar: AppBar(
         title: const Text('Result Analytics'),
         actions: [
+          if (_isDownloadingPdf)
+            const Padding(
+              padding: EdgeInsets.all(16.0),
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            )
+          else
+            IconButton(
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              tooltip: 'Download official PDF',
+              onPressed: _downloadOfficialPdf,
+            ),
           if (_isManualRefreshing)
             const Padding(
               padding: EdgeInsets.all(16.0),
@@ -229,10 +363,12 @@ class _ResultScreenState extends State<ResultScreen> {
                       color: Theme.of(context).colorScheme.primary,
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      'Checking official portal for updates…',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.primary,
+                    Expanded(
+                      child: Text(
+                        'Checking official portal for updates…',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
                       ),
                     ),
                   ],
@@ -244,14 +380,31 @@ class _ResultScreenState extends State<ResultScreen> {
             const SizedBox(height: 16),
             _buildRankings(context),
             const SizedBox(height: 16),
-            if (_resultData.semesterResults.isNotEmpty)
+            if (_resultData.semesterResults.length >= 2) ...[
               _buildTrendChart(context),
-            const SizedBox(height: 16),
+              const SizedBox(height: 16),
+            ],
             ..._resultData.semesterResults.map(
               (sem) => _buildSemesterCard(context, sem),
             ),
             const SizedBox(height: 24),
             FilledButton.icon(
+              onPressed: _isDownloadingPdf ? null : _downloadOfficialPdf,
+              icon: _isDownloadingPdf
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.picture_as_pdf_outlined),
+              label: Text(
+                _isDownloadingPdf
+                    ? 'Preparing Official PDF…'
+                    : 'Download Official PDF',
+              ),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
               onPressed: _openOfficialPortal,
               icon: const Icon(Icons.open_in_browser),
               label: const Text('View Original on NITH Portal'),

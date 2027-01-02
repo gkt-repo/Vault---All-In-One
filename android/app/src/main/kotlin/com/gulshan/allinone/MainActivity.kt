@@ -12,18 +12,44 @@ import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintManager
 import android.view.WindowManager
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import android.print.PrintManager
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.annotation.RequiresApi
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterFragmentActivity() {
+    private class PendingPdfRequest(
+        val webView: WebView,
+        val result: MethodChannel.Result,
+        var cancelled: Boolean = false,
+        var finished: Boolean = false,
+        var pageStartedPrint: Boolean = false,
+        var timeoutRunnable: Runnable? = null,
+        var startRunnable: Runnable? = null,
+    )
+
     private var featureShortcutChannel: MethodChannel? = null
     private var pendingFeatureIntent: String? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingPdfRequest: PendingPdfRequest? = null
+    private val activePdfWebViews = mutableSetOf<WebView>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         pendingFeatureIntent = featureIdFromIntent(intent)
@@ -53,6 +79,16 @@ class MainActivity : FlutterFragmentActivity() {
         ).setMethodCallHandler { call, result ->
             when (call.method) {
                 "exportVisibleResultPdf" -> exportVisibleResultPdf(result)
+                "exportHtmlResultPdf" -> exportHtmlResultPdf(
+                    html = call.argument<String>("html"),
+                    baseUrl = call.argument<String>("baseUrl"),
+                    jobName = call.argument<String>("jobName"),
+                    result = result,
+                )
+                "cancelHtmlResultPdf" -> {
+                    cancelPendingPdfExport("Result screen closed.")
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -153,6 +189,307 @@ class MainActivity : FlutterFragmentActivity() {
         return null
     }
 
+    /**
+     * Loads the exact official NITH result HTML in an offscreen WebView (with JS
+     * disabled) and opens Android's Print / "Save as PDF" UI without navigating
+     * away from the Flutter result screen.
+     */
+    private fun exportHtmlResultPdf(
+        html: String?,
+        baseUrl: String?,
+        jobName: String?,
+        result: MethodChannel.Result,
+    ) {
+        if (html.isNullOrBlank()) {
+            result.error("bad_args", "Result HTML is required.", null)
+            return
+        }
+        if (isFinishing || isDestroyed) {
+            result.error("activity_unavailable", "Activity is not ready.", null)
+            return
+        }
+        val container = window.decorView.findViewById<ViewGroup>(android.R.id.content)
+        if (container == null) {
+            result.error("no_container", "Unable to attach offscreen renderer.", null)
+            return
+        }
+
+        cancelPendingPdfExport("Replaced by a newer PDF export request.")
+
+        val safeBaseUrl = validateResultBaseUrl(baseUrl)
+        val safeJobName = sanitizePdfJobName(jobName)
+        val webView = WebView(this)
+        val request = PendingPdfRequest(webView = webView, result = result)
+        pendingPdfRequest = request
+
+        fun failOnce(code: String, message: String) {
+            if (request.cancelled || request.finished || pendingPdfRequest !== request) return
+            request.finished = true
+            clearPendingPdfCallbacks(request)
+            pendingPdfRequest = null
+            releaseOffscreenWebView(webView)
+            request.result.error(code, message, null)
+        }
+
+        fun openPrintDialog() {
+            if (request.cancelled || request.finished || request.pageStartedPrint ||
+                pendingPdfRequest !== request
+            ) {
+                return
+            }
+            request.pageStartedPrint = true
+            if (isFinishing || isDestroyed) {
+                failOnce("activity_unavailable", "Activity closed before PDF export finished.")
+                return
+            }
+            clearPendingPdfCallbacks(request)
+            pendingPdfRequest = null
+            request.finished = true
+            try {
+                val delegate = webView.createPrintDocumentAdapter(safeJobName)
+                val printManager = getSystemService(Context.PRINT_SERVICE) as PrintManager
+                val printAttributes = PrintAttributes.Builder()
+                    .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                    .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+                    .build()
+                val wrappedAdapter = object : PrintDocumentAdapter() {
+                    override fun onStart() {
+                        delegate.onStart()
+                    }
+
+                    override fun onLayout(
+                        oldAttributes: PrintAttributes?,
+                        newAttributes: PrintAttributes,
+                        cancellationSignal: CancellationSignal,
+                        callback: LayoutResultCallback,
+                        extras: Bundle?,
+                    ) {
+                        delegate.onLayout(
+                            oldAttributes,
+                            newAttributes,
+                            cancellationSignal,
+                            callback,
+                            extras,
+                        )
+                    }
+
+                    override fun onWrite(
+                        pages: Array<out PageRange>?,
+                        destination: ParcelFileDescriptor?,
+                        cancellationSignal: CancellationSignal?,
+                        callback: WriteResultCallback?,
+                    ) {
+                        delegate.onWrite(pages, destination, cancellationSignal, callback)
+                    }
+
+                    override fun onFinish() {
+                        try {
+                            delegate.onFinish()
+                        } finally {
+                            releaseOffscreenWebView(webView)
+                        }
+                    }
+                }
+                printManager.print(safeJobName, wrappedAdapter, printAttributes)
+                request.result.success(null)
+            } catch (error: Exception) {
+                releaseOffscreenWebView(webView)
+                request.result.error(
+                    "pdf_print",
+                    "Could not open the PDF print dialog: ${error.message}",
+                    null,
+                )
+            }
+        }
+
+        val timeoutRunnable = Runnable {
+            failOnce("pdf_timeout", "Timed out while preparing the official result PDF.")
+        }
+        request.timeoutRunnable = timeoutRunnable
+        mainHandler.postDelayed(timeoutRunnable, HTML_PDF_TIMEOUT_MS)
+
+        fun onPageFinishedOnce() {
+            if (request.cancelled || request.finished || request.pageStartedPrint ||
+                request.startRunnable != null || pendingPdfRequest !== request
+            ) {
+                return
+            }
+            val startRunnable = Runnable { openPrintDialog() }
+            request.startRunnable = startRunnable
+            mainHandler.postDelayed(startRunnable, HTML_PDF_SETTLE_DELAY_MS)
+        }
+
+        webView.apply {
+            setBackgroundColor(android.graphics.Color.WHITE)
+            visibility = View.INVISIBLE
+            alpha = 0f
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            settings.apply {
+                javaScriptEnabled = false
+                allowFileAccess = false
+                allowContentAccess = false
+                domStorageEnabled = false
+                loadsImagesAutomatically = true
+                useWideViewPort = true
+                loadWithOverviewMode = true
+            }
+            webViewClient = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                createApi26PdfWebViewClient(
+                    onFinished = ::onPageFinishedOnce,
+                    onError = ::failOnce,
+                )
+            } else {
+                createLegacyPdfWebViewClient(
+                    onFinished = ::onPageFinishedOnce,
+                    onError = ::failOnce,
+                )
+            }
+        }
+
+        activePdfWebViews.add(webView)
+        val params = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+        container.addView(webView, 0, params)
+        webView.loadDataWithBaseURL(safeBaseUrl, html, "text/html", "UTF-8", null)
+    }
+
+    private fun createLegacyPdfWebViewClient(
+        onFinished: () -> Unit,
+        onError: (code: String, message: String) -> Unit,
+    ): WebViewClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(
+            view: WebView,
+            request: WebResourceRequest,
+        ): Boolean = true
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun shouldOverrideUrlLoading(
+            view: WebView?,
+            url: String?,
+        ): Boolean = true
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            onFinished()
+        }
+
+        override fun onReceivedError(
+            view: WebView,
+            request: WebResourceRequest,
+            error: WebResourceError,
+        ) {
+            if (request.isForMainFrame) {
+                onError(
+                    "pdf_render",
+                    "Could not render the official result page: ${error.description}",
+                )
+            }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun createApi26PdfWebViewClient(
+        onFinished: () -> Unit,
+        onError: (code: String, message: String) -> Unit,
+    ): WebViewClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(
+            view: WebView,
+            request: WebResourceRequest,
+        ): Boolean = true
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun shouldOverrideUrlLoading(
+            view: WebView?,
+            url: String?,
+        ): Boolean = true
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            onFinished()
+        }
+
+        override fun onReceivedError(
+            view: WebView,
+            request: WebResourceRequest,
+            error: WebResourceError,
+        ) {
+            if (request.isForMainFrame) {
+                onError(
+                    "pdf_render",
+                    "Could not render the official result page: ${error.description}",
+                )
+            }
+        }
+
+        override fun onRenderProcessGone(
+            view: WebView,
+            detail: RenderProcessGoneDetail,
+        ): Boolean {
+            onError("pdf_renderer_gone", "WebView renderer stopped unexpectedly.")
+            return true
+        }
+    }
+
+    private fun validateResultBaseUrl(raw: String?): String {
+        val candidate = raw?.trim().orEmpty()
+        if (candidate.isNotEmpty()) {
+            val parsed = Uri.parse(candidate)
+            val scheme = parsed.scheme?.lowercase()
+            val host = parsed.host?.lowercase()
+            if ((scheme == "http" || scheme == "https") && host == "results.nith.ac.in") {
+                return candidate
+            }
+        }
+        return DEFAULT_RESULT_BASE_URL
+    }
+
+    private fun sanitizePdfJobName(raw: String?): String {
+        val cleaned = raw
+            ?.replace(Regex("[^A-Za-z0-9_-]+"), "_")
+            ?.trim('_')
+            .orEmpty()
+        return if (cleaned.isNotEmpty()) cleaned else "NITH_Result"
+    }
+
+    private fun clearPendingPdfCallbacks(request: PendingPdfRequest) {
+        request.timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        request.timeoutRunnable = null
+        request.startRunnable?.let { mainHandler.removeCallbacks(it) }
+        request.startRunnable = null
+    }
+
+    private fun cancelPendingPdfExport(reason: String) {
+        val request = pendingPdfRequest ?: return
+        pendingPdfRequest = null
+        if (request.cancelled || request.finished) return
+        request.cancelled = true
+        request.finished = true
+        clearPendingPdfCallbacks(request)
+        releaseOffscreenWebView(request.webView)
+        request.result.error("pdf_cancelled", reason, null)
+    }
+
+    private fun releaseOffscreenWebView(webView: WebView) {
+        activePdfWebViews.remove(webView)
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        try {
+            webView.stopLoading()
+            webView.destroy()
+        } catch (_: Exception) {
+            // Best-effort cleanup if the WebView was already torn down.
+        }
+    }
+
+    override fun onDestroy() {
+        cancelPendingPdfExport("Activity destroyed.")
+        for (webView in activePdfWebViews.toList()) {
+            releaseOffscreenWebView(webView)
+        }
+        super.onDestroy()
+    }
+
     /** Pinned icons belong to the launcher; disable retired tools on upgrade. */
     private fun disableUnavailableFeatureShortcuts(featureIds: Set<String>) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return
@@ -246,5 +583,8 @@ class MainActivity : FlutterFragmentActivity() {
         private const val RESULT_PDF_CHANNEL =
             "com.gulshan.allinone/result_pdf"
         private const val EXTRA_FEATURE_ID = "featureId"
+        private const val DEFAULT_RESULT_BASE_URL = "http://results.nith.ac.in/"
+        private const val HTML_PDF_TIMEOUT_MS = 15_000L
+        private const val HTML_PDF_SETTLE_DELAY_MS = 250L
     }
 }

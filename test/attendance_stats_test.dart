@@ -101,14 +101,19 @@ void main() {
 
     test('uses backup green, orange, red, blue, grey color palette', () {
       expect(AttendanceStats.percentColor(80), const Color(0xFF2E7D32));
-      expect(AttendanceStats.percentColor(80, isDark: true), const Color(0xFF2E7D32));
+      expect(AttendanceStats.percentColor(80, isDark: true), const Color(0xFF66BB6A));
       expect(AttendanceStats.percentColor(65), const Color(0xFFEF6C00));
+      expect(AttendanceStats.percentColor(65, isDark: true), const Color(0xFFFFA726));
       expect(AttendanceStats.percentColor(50), const Color(0xFFC62828));
+      expect(AttendanceStats.percentColor(50, isDark: true), const Color(0xFFEF5350));
       expect(AttendanceStatus.present.colorFor(false), const Color(0xFF2E7D32));
-      expect(AttendanceStatus.present.colorFor(true), const Color(0xFF2E7D32));
+      expect(AttendanceStatus.present.colorFor(true), const Color(0xFF66BB6A));
       expect(AttendanceStatus.absent.colorFor(false), const Color(0xFFC62828));
+      expect(AttendanceStatus.absent.colorFor(true), const Color(0xFFEF5350));
       expect(AttendanceStatus.cancelled.colorFor(false), const Color(0xFF757575));
+      expect(AttendanceStatus.cancelled.colorFor(true), const Color(0xFFBDBDBD));
       expect(AttendanceStatus.extra.colorFor(false), const Color(0xFF1565C0));
+      expect(AttendanceStatus.extra.colorFor(true), const Color(0xFF64B5F6));
     });
   });
 
